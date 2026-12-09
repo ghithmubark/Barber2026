@@ -13,7 +13,7 @@ import {
   type SmsMessage, type SmsSettings, type User,
 } from "@/lib/api";
 import { useAuthGuard } from "@/lib/authGuard";
-import { nativeSendSms } from "@/lib/nativeBridge";
+import { nativeCanSendSms, nativeSendSms } from "@/lib/nativeBridge";
 
 type Tab = "barbers" | "employees" | "users" | "sms" | "accounts";
 
@@ -125,13 +125,26 @@ export default function AdminPage() {
   const sendFromDevice = async () => {
     setDeviceSending(true);
     setError("");
+    setNotice("");
     try {
       const pending = await getSmsMessages("pending");
+      const withPhone = pending.filter((message) => message.phone);
+      if (pending.length === 0) {
+        setNotice("لا توجد رسائل معلقة للإرسال — اعتمد عملية أولاً.");
+        return;
+      }
+      if (withPhone.length === 0) {
+        setNotice("الرسائل المعلقة بلا أرقام هواتف — أضف رقم هاتف الموظف من تبويب الموظفين ثم أعد الإرسال.");
+        return;
+      }
+      if (!(await nativeCanSendSms())) {
+        setError("إرسال SMS من الشريحة يعمل داخل تطبيق Android المثبّت (APK حديث) على جهاز به شريحة. ثبّت APK 1.0.3.");
+        return;
+      }
       let ok = 0;
       let fail = 0;
-      for (const message of pending) {
-        if (!message.phone) continue;
-        if (await nativeSendSms(message.phone, message.body)) {
+      for (const message of withPhone) {
+        if (await nativeSendSms(message.phone as string, message.body)) {
           await markSmsSent(message.id);
           ok += 1;
         } else {
@@ -139,11 +152,29 @@ export default function AdminPage() {
         }
       }
       setSmsMessages(await getSmsMessages(smsFilter));
-      setNotice(`أُرسلت ${ok} رسالة من شريحة الجهاز${fail ? `، وفشلت ${fail}` : ""}.`);
+      setNotice(
+        `أُرسلت ${ok} رسالة من شريحة الجهاز${fail ? `، وفشلت ${fail} (تحقق من إذن الرسائل أو الرصيد)` : ""}.`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذّر الإرسال من الجهاز.");
     } finally {
       setDeviceSending(false);
+    }
+  };
+
+  const sendOneFromDevice = async (message: SmsMessage) => {
+    setError("");
+    if (!message.phone) { setError("لا يوجد رقم هاتف لهذه الرسالة."); return; }
+    if (!(await nativeCanSendSms())) {
+      setError("إرسال SMS من الشريحة يعمل داخل تطبيق Android المثبّت (APK حديث) على جهاز به شريحة.");
+      return;
+    }
+    if (await nativeSendSms(message.phone, message.body)) {
+      await markSmsSent(message.id);
+      setSmsMessages(await getSmsMessages(smsFilter));
+      setNotice("أُرسلت الرسالة من شريحة الجهاز.");
+    } else {
+      setError("تعذّر الإرسال — تأكد من منح إذن الرسائل وتوفر رصيد في الشريحة.");
     }
   };
 
@@ -517,12 +548,17 @@ export default function AdminPage() {
                       </td>
                       <td>{new Date(m.created_at).toLocaleString("ar-EG-u-nu-latn", { dateStyle: "short", timeStyle: "short" })}</td>
                       <td>
-                        {m.status !== "sent" && m.phone && (
-                          <button className="secondary-btn btn-sm" disabled={busy} onClick={() => void run(async () => {
-                            await resendSms(m.id);
-                            setSmsMessages(await getSmsMessages(smsFilter));
-                          }, "تمت إعادة الإرسال.")}>إعادة إرسال</button>
-                        )}
+                        <div className="table-actions">
+                          {m.status !== "sent" && m.phone && (
+                            <button className="secondary-btn btn-sm" disabled={busy} onClick={() => void run(async () => {
+                              await resendSms(m.id);
+                              setSmsMessages(await getSmsMessages(smsFilter));
+                            }, "تمت إعادة الإرسال.")}>إعادة إرسال</button>
+                          )}
+                          {smsSettings?.provider === "device_sms" && m.status !== "sent" && m.phone && (
+                            <button className="primary-btn btn-sm" onClick={() => void sendOneFromDevice(m)}>إرسال من الجهاز</button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}

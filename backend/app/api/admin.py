@@ -562,8 +562,15 @@ def resend_sms(
     row = db.get(SmsMessage, message_id)
     if not row:
         _not_found("الرسالة غير موجودة.")
+    if not row.phone and row.employee_id:
+        employee = db.get(Employee, row.employee_id)
+        if employee and employee.phone:
+            row.phone = employee.phone.strip()
     if not row.phone:
-        raise HTTPException(status_code=400, detail="لا يوجد رقم هاتف لهذا الموظف.")
+        raise HTTPException(
+            status_code=400,
+            detail="لا يوجد رقم هاتف لهذا الموظف — أضفه من تبويب الموظفين ثم أعد المحاولة.",
+        )
     row.status = "pending"
     row.error = None
     db.commit()
