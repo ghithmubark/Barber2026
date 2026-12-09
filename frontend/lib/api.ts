@@ -1,5 +1,6 @@
 "use client";
 
+import { Capacitor } from "@capacitor/core";
 import { markReachable } from "@/lib/connectivity";
 import { isCurrentPath, routePath } from "@/lib/nav";
 import { canDo, type UserLike } from "@/lib/permissions";
@@ -127,11 +128,16 @@ function normalizeBase(value: string): string {
 export function apiBase(): string {
   const env = normalizeBase(process.env.NEXT_PUBLIC_API_URL || "");
   if (typeof window === "undefined") return env || FALLBACK_API;
+  let override = "";
   try {
     const cfg = JSON.parse(window.localStorage.getItem("salon_config") || "{}");
-    const override = normalizeBase(cfg.server_url || "");
-    if (override) return override;
+    override = normalizeBase(cfg.server_url || "");
   } catch {}
+  // على الجهاز الحقيقي لا يعني localhost جهاز الخادم — استخدم رابط الإنتاج أو config.
+  if (Capacitor.isNativePlatform()) {
+    return override || env || "https://barber2026.onrender.com";
+  }
+  if (override) return override;
   if (window.location.protocol === "https:" && window.location.hostname !== "localhost") {
     return ""; // نفس الأصل على الاستضافة
   }
