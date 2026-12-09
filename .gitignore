@@ -37,6 +37,9 @@ employee-import-from-driver.csv
 backend/check_driver_db.py
 backend/check_driver_employees.py
 backend/export_driver_employees.py
+backend/check_salon_state.py
+backend/fix_salon_employees.py
+backend/inspect_salon_db.py
 
 # نظام التشغيل
 Thumbs.db
