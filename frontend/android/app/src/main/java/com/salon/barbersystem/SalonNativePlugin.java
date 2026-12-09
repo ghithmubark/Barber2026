@@ -1,11 +1,13 @@
 package com.salon.barbersystem;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.print.PrintAttributes;
 import android.print.PrintManager;
+import android.telephony.SmsManager;
 import android.util.Base64;
 import android.view.ViewGroup;
 import android.webkit.WebView;
@@ -15,10 +17,13 @@ import android.widget.Toast;
 import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -28,7 +33,10 @@ import java.io.OutputStream;
  * واجهة أصلية محدودة: طباعة HTML، مشاركة نص، فتح ملف مُصدَّر، وتنبيه قصير.
  * لا يُحقن أي كائن في نطاق الـWebView؛ تُستدعى الطرق صراحةً عبر Capacitor فقط.
  */
-@CapacitorPlugin(name = "SalonNative")
+@CapacitorPlugin(
+        name = "SalonNative",
+        permissions = {@Permission(alias = "sms", strings = {Manifest.permission.SEND_SMS})}
+)
 public class SalonNativePlugin extends Plugin {
 
     private Context context() {
@@ -91,6 +99,56 @@ public class SalonNativePlugin extends Plugin {
                 call.resolve();
             } catch (Throwable t) {
                 call.reject("share_failed", t.getMessage());
+            }
+        });
+    }
+
+    /* ------------------------------- إرسال SMS ------------------------------- */
+
+    @PluginMethod
+    public void canSendSms(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("value", context().getPackageManager().hasSystemFeature(
+                android.content.pm.PackageManager.FEATURE_TELEPHONY));
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void sendSms(PluginCall call) {
+        if (getPermissionState("sms") != PermissionState.GRANTED) {
+            requestPermissionForAlias("sms", call, "smsPermissionCallback");
+            return;
+        }
+        doSendSms(call);
+    }
+
+    @PermissionCallback
+    private void smsPermissionCallback(PluginCall call) {
+        if (getPermissionState("sms") == PermissionState.GRANTED) {
+            doSendSms(call);
+        } else {
+            call.reject("sms_permission_denied", "لم يُمنح إذن إرسال الرسائل");
+        }
+    }
+
+    private void doSendSms(PluginCall call) {
+        String to = call.getString("to", "");
+        String message = call.getString("message", "");
+        if (to == null || to.trim().isEmpty() || message == null || message.isEmpty()) {
+            call.reject("invalid_arguments");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            try {
+                SmsManager manager = SmsManager.getDefault();
+                for (String part : manager.divideMessage(message)) {
+                    manager.sendTextMessage(to.trim(), null, part, null, null);
+                }
+                JSObject result = new JSObject();
+                result.put("ok", true);
+                call.resolve(result);
+            } catch (Throwable t) {
+                call.reject("sms_failed", t.getMessage());
             }
         });
     }

@@ -29,7 +29,7 @@ npm-debug.log*
 # OTA: المفتاح الخاص لا يُرفع، والحزم المولّدة لا تُلتزم إلا التي يشير إليها latest.json
 frontend/ota/
 backend/updates/web-*.zip
-!backend/updates/web-1.0.1.zip
+!backend/updates/web-1.0.2.zip
 # OTA bundle signing private key (never commit; public key ota-public.pem is committed)
 
 # Capacitor / Android build

@@ -253,6 +253,20 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (!headers.has("Content-Type") && !(options.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
+  const method = (options.method || "GET").toUpperCase();
+  // بعد إعادة تشغيل التطبيق قد تبقى الكوكيز بينما رمز CSRF مفقود من التخزين؛
+  // نطلبه أولاً حتى لا تُرفض طلبات الاعتماد/الحفظ بـ 403.
+  if (!["GET", "HEAD", "OPTIONS"].includes(method) && !getCsrfToken()) {
+    try {
+      const csrfRes = await fetchWithTimeout(`${list[0]}/api/auth/csrf`, {
+        credentials: "include", cache: "no-store",
+      });
+      const csrfBody = (await csrfRes.json()) as { csrf_token?: string };
+      if (csrfBody.csrf_token) setCsrfToken(csrfBody.csrf_token);
+    } catch {
+      /* يُتابع الطلب؛ الخادم يقرر */
+    }
+  }
   for (const [name, value] of Object.entries(authHeaders())) headers.set(name, value);
   const token = getAccessToken();
   if (token && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
@@ -497,6 +511,9 @@ export async function updateSmsSettings(payload: Partial<SmsSettings> & { api_ke
 export async function getSmsMessages(status?: string): Promise<SmsMessage[]> {
   const query = status && status !== "all" ? `?status=${status}` : "";
   return request<SmsMessage[]>(`/api/admin/sms-messages${query}`);
+}
+export async function markSmsSent(id: number) {
+  return request(`/api/admin/sms-messages/${id}/mark-sent`, { method: "POST" });
 }
 export async function resendSms(id: number) {
   return request<{ sent: number; failed: number }>(`/api/admin/sms-messages/${id}/resend`, { method: "POST" });

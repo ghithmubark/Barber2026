@@ -133,12 +133,14 @@ def _issue_tokens(
     db.commit()
     _set_auth_cookies(response, access, refresh, csrf, request)
     web = _is_web_client(request)
+    # يُعاد رمز CSRF دائماً (حتى للجوال): التطبيق يخزّنه ويرسله مع الطلبات
+    # التي تعتمد على الكوكيز بعد انتهاء رمز الوصول، وإلا رُفضت بـ 403.
     return TokenResponse(
         access_token=None if web or not include_body else access,
         refresh_token=None if web or not include_body else refresh,
         token_type="bearer",
         user=_user_out(user),
-        csrf_token=csrf if web else None,
+        csrf_token=csrf,
     )
 
 

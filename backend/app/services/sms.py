@@ -205,7 +205,11 @@ def _send(config: dict[str, str], phone: str, body: str) -> str:
 
 
 def process_outbox(db: Session, limit: int = 100) -> dict:
-    """إرسال الرسائل المعلّقة؛ يفشل بهدوء ويبقي الرسالة قابلة لإعادة المحاولة."""
+    """إرسال الرسائل المعلّقة؛ يفشل بهدوء ويبقي الرسالة قابلة لإعادة المحاولة.
+
+    في وضع ``device_sms`` يبقى الإرسال للجهاز: التطبيق يقرأ الرسائل المعلّقة
+    ويرسلها من شريحة الهاتف ثم يعلّمها «أُرسلت».
+    """
     config = get_config(db)
     rows = db.scalars(
         select(SmsMessage)
@@ -213,6 +217,8 @@ def process_outbox(db: Session, limit: int = 100) -> dict:
         .order_by(SmsMessage.id)
         .limit(limit)
     ).all()
+    if (config.get("provider") or "") == "device_sms":
+        return {"sent": 0, "failed": 0, "checked": 0, "device": len(rows)}
     sent = failed = 0
     for row in rows:
         if not row.phone:
@@ -230,7 +236,7 @@ def process_outbox(db: Session, limit: int = 100) -> dict:
             row.status = "failed"
             failed += 1
     db.commit()
-    return {"sent": sent, "failed": failed, "checked": len(rows)}
+    return {"sent": sent, "failed": failed, "checked": len(rows), "device": 0}
 
 
 def queue_for_service(db: Session, record: ServiceRecord, template: str | None = None) -> SmsMessage | None:

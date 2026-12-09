@@ -535,6 +535,24 @@ def list_sms(
     return [_sms_out(row) for row in db.scalars(stmt).all()]
 
 
+@router.post("/sms-messages/{message_id}/mark-sent")
+def mark_sms_sent(
+    message_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*MANAGERS)),
+):
+    """تأكيد إرسال رسالة من جهاز المدير عبر شريحة الهاتف."""
+    row = db.get(SmsMessage, message_id)
+    if not row:
+        _not_found("الرسالة غير موجودة.")
+    row.status = "sent"
+    row.provider = "device_sms"
+    row.sent_at = utcnow()
+    row.error = None
+    db.commit()
+    return {"ok": True}
+
+
 @router.post("/sms-messages/{message_id}/resend")
 def resend_sms(
     message_id: int,

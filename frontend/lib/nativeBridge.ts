@@ -9,6 +9,8 @@ interface SalonNativePlugin {
   openFile(options: { fileName: string; mime: string; base64: string }): Promise<void>;
   shareText(options: { subject: string; text: string }): Promise<void>;
   notify(options: { message: string }): Promise<void>;
+  canSendSms(): Promise<{ value: boolean }>;
+  sendSms(options: { to: string; message: string }): Promise<{ ok: boolean }>;
 }
 
 const SalonNative = registerPlugin<SalonNativePlugin>("SalonNative");
@@ -46,6 +48,26 @@ export async function nativeOpenFile(fileName: string, mime: string, base64: str
   try {
     await SalonNative.openFile({ fileName, mime, base64 });
     return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function nativeSendSms(to: string, message: string): Promise<boolean> {
+  if (!nativeAvailable()) return false;
+  try {
+    await SalonNative.sendSms({ to, message });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function nativeCanSendSms(): Promise<boolean> {
+  if (!nativeAvailable()) return false;
+  try {
+    const result = await SalonNative.canSendSms();
+    return Boolean(result.value);
   } catch {
     return false;
   }

@@ -249,7 +249,7 @@ class PaymentCreate(BaseModel):
 
 class SmsSettingsUpdate(BaseModel):
     enabled: bool | None = None
-    provider: str | None = Field(default=None, pattern="^(generic_http|twilio|log)$")
+    provider: str | None = Field(default=None, pattern="^(generic_http|twilio|log|device_sms)$")
     api_url: str | None = Field(default=None, max_length=500)
     api_key: str | None = Field(default=None, max_length=500)
     sender: str | None = Field(default=None, max_length=50)
