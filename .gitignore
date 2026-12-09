@@ -32,6 +32,12 @@ android/build/
 android/app/build/
 android/local.properties
 
+# بيانات موظفين حقيقية (لا تُرفع إلى GitHub)
+employee-import-from-driver.csv
+backend/check_driver_db.py
+backend/check_driver_employees.py
+backend/export_driver_employees.py
+
 # نظام التشغيل
 Thumbs.db
 desktop.ini
