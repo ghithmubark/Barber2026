@@ -230,6 +230,31 @@ class ServiceUpdate(BaseModel):
 class ServiceReview(BaseModel):
     status: str = Field(pattern="^(approved|rejected)$")
     note: str | None = Field(default=None, max_length=1000)
+    notify_sms: bool = True
+
+
+class ServiceReviewBatch(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=500)
+    status: str = Field(pattern="^(approved|rejected)$")
+    note: str | None = Field(default=None, max_length=1000)
+    notify_sms: bool = True
+
+
+class PaymentCreate(BaseModel):
+    amount: float = Field(gt=0, le=10_000_000)
+    note: str | None = Field(default=None, max_length=500)
+    month: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}$")
+    notify_sms: bool = False
+
+
+class SmsSettingsUpdate(BaseModel):
+    enabled: bool | None = None
+    provider: str | None = Field(default=None, pattern="^(generic_http|twilio|log)$")
+    api_url: str | None = Field(default=None, max_length=500)
+    api_key: str | None = Field(default=None, max_length=500)
+    sender: str | None = Field(default=None, max_length=50)
+    approved_template: str | None = Field(default=None, max_length=600)
+    payment_template: str | None = Field(default=None, max_length=600)
 
 
 class EmployeeRequestOut(ORMModel):

@@ -188,6 +188,42 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class EmployeePayment(Base):
+    """مبلغ سدّده الموظف لحسابه (خصم من مديونيته) في شهر معيّن."""
+
+    __tablename__ = "employee_payments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    employee_code: Mapped[str] = mapped_column(String(50), index=True)
+    employee_name_snapshot: Mapped[str] = mapped_column(String(200))
+    amount: Mapped[float] = mapped_column(Float, default=0)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    month: Mapped[str] = mapped_column(String(7), index=True)  # YYYY-MM
+    created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SmsMessage(Base):
+    """طابور الرسائل النصية: تُنشأ عند الاعتماد ثم تُرسل وتُحفظ نتيجتها."""
+
+    __tablename__ = "sms_messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), nullable=True, index=True)
+    employee_code: Mapped[str] = mapped_column(String(50), index=True)
+    employee_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    body: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(30), default="pending", index=True)
+    provider: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    service_id: Mapped[int | None] = mapped_column(ForeignKey("service_records.id"), nullable=True, index=True)
+    payment_id: Mapped[int | None] = mapped_column(ForeignKey("employee_payments.id"), nullable=True, index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class SyncOperation(Base):
     """عملية محلية أُرسلت من جهاز الحلاق — تُطبَّق مرة واحدة فقط (idempotent)."""
 

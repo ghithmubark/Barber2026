@@ -1,4 +1,7 @@
-"""واجهات الإدارة: الحلاقون، الموظفون، اعتماد العمليات، والإشعارات."""
+"""واجهات الإدارة: الحلاقون، الموظفون، اعتماد العمليات، SMS، الحسابات، والإشعارات."""
+
+import re
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from sqlalchemy import delete, func, or_, select
@@ -10,8 +13,10 @@ from app.core.deps import require_roles, require_permission_by_method
 from app.core.security import hash_password
 from app.models.models import (
     Employee,
+    EmployeePayment,
     EmployeeRequest,
     Notification,
+    SmsMessage,
     ReferenceOption,
     ServiceRecord,
     ServiceStatus,
@@ -30,16 +35,32 @@ from app.schemas.schemas import (
     EmployeeRequestOut,
     EmployeeUpdate,
     NotificationOut,
+    PaymentCreate,
     ServiceOut,
     ServiceReview,
+    ServiceReviewBatch,
+    SmsSettingsUpdate,
 )
 from app.services.employees import import_employee_rows, parse_employee_rows
+from app.services import sms
 from app.services.records import (
     log_action,
     review_employee_request,
     review_service,
     serialize_service,
 )
+
+MONTH_PATTERN = re.compile(r"^\d{4}-\d{2}$")
+
+
+def _month_bounds(month: str) -> tuple[datetime, datetime]:
+    start = datetime.strptime(month + "-01", "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    end = (
+        start.replace(year=start.year + 1, month=1, day=1)
+        if start.month == 12
+        else start.replace(month=start.month + 1, day=1)
+    )
+    return start, end
 
 router = APIRouter(
     prefix="/api/admin", tags=["admin"],
@@ -436,8 +457,264 @@ def review(
     db: Session = Depends(get_db),
     user: User = Depends(require_roles(*MANAGERS)),
 ):
-    record = review_service(db, user, service_id, payload.status, payload.note)
+    record = review_service(
+        db, user, service_id, payload.status, payload.note, payload.notify_sms
+    )
     return {"ok": True, "status": record.status.value, "service_number": record.service_number}
+
+
+@router.post("/services/review-batch")
+def review_batch(
+    payload: ServiceReviewBatch,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*MANAGERS)),
+):
+    """اعتماد/رفض عدة عمليات دفعة واحدة؛ عند الاعتماد تُرسل SMS لكل موظف معني."""
+    results = []
+    for service_id in payload.ids:
+        try:
+            record = review_service(
+                db, user, service_id, payload.status, payload.note, payload.notify_sms
+            )
+            results.append({"id": service_id, "ok": True, "status": record.status.value})
+        except HTTPException as exc:
+            results.append({"id": service_id, "ok": False, "error": str(exc.detail)})
+    return {"ok": True, "results": results}
+
+
+# ---------------- رسائل SMS ----------------
+@router.get("/sms-settings")
+def get_sms_settings(
+    db: Session = Depends(get_db), user: User = Depends(require_roles(*MANAGERS))
+):
+    return sms.public_config(sms.get_config(db))
+
+
+@router.put("/sms-settings")
+def update_sms_settings(
+    payload: SmsSettingsUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(UserRole.admin)),
+):
+    values = payload.model_dump(exclude_none=True)
+    if "enabled" in values:
+        values["enabled"] = "true" if values["enabled"] else "false"
+    if not values.get("api_key"):
+        values.pop("api_key", None)
+    return sms.public_config(sms.save_config(db, values))
+
+
+def _sms_out(row: SmsMessage) -> dict:
+    return {
+        "id": row.id,
+        "employee_code": row.employee_code,
+        "employee_name": row.employee_name,
+        "phone": row.phone,
+        "body": row.body,
+        "status": row.status,
+        "provider": row.provider,
+        "attempts": row.attempts,
+        "error": row.error,
+        "service_id": row.service_id,
+        "payment_id": row.payment_id,
+        "created_at": row.created_at,
+        "sent_at": row.sent_at,
+    }
+
+
+@router.get("/sms-messages")
+def list_sms(
+    status: str | None = None,
+    limit: int = Query(200, ge=1, le=1000),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*MANAGERS)),
+):
+    stmt = select(SmsMessage).order_by(SmsMessage.created_at.desc()).limit(limit)
+    if status and status != "all":
+        stmt = stmt.where(SmsMessage.status == status)
+    return [_sms_out(row) for row in db.scalars(stmt).all()]
+
+
+@router.post("/sms-messages/{message_id}/resend")
+def resend_sms(
+    message_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*MANAGERS)),
+):
+    row = db.get(SmsMessage, message_id)
+    if not row:
+        _not_found("الرسالة غير موجودة.")
+    if not row.phone:
+        raise HTTPException(status_code=400, detail="لا يوجد رقم هاتف لهذا الموظف.")
+    row.status = "pending"
+    row.error = None
+    db.commit()
+    return sms.process_outbox(db)
+
+
+# ---------------- حسابات الموظفين والسداد ----------------
+@router.get("/accounts")
+def accounts(
+    month: str | None = None,
+    search: str | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*READERS)),
+):
+    month = month or sms.month_key()
+    if not MONTH_PATTERN.match(month):
+        raise HTTPException(status_code=400, detail="صيغة الشهر يجب أن تكون YYYY-MM.")
+    start, end = _month_bounds(month)
+
+    charged = dict(
+        db.execute(
+            select(ServiceRecord.employee_code, func.sum(ServiceRecord.amount))
+            .where(
+                ServiceRecord.status == ServiceStatus.approved,
+                ServiceRecord.submitted_at >= start,
+                ServiceRecord.submitted_at < end,
+            )
+            .group_by(ServiceRecord.employee_code)
+        ).all()
+    )
+    paid = dict(
+        db.execute(
+            select(EmployeePayment.employee_id, func.sum(EmployeePayment.amount))
+            .where(EmployeePayment.month == month)
+            .group_by(EmployeePayment.employee_id)
+        ).all()
+    )
+
+    stmt = select(Employee).where(Employee.is_active.is_(True))
+    if search:
+        like = f"%{search.strip()}%"
+        stmt = stmt.where(or_(Employee.employee_code.like(like), Employee.name.like(like)))
+    employees = db.scalars(stmt.order_by(Employee.name).limit(20000)).all()
+
+    rows = []
+    for employee in employees:
+        charged_value = round(float(charged.get(employee.employee_code, 0) or 0), 2)
+        paid_value = round(float(paid.get(employee.id, 0) or 0), 2)
+        rows.append({
+            "employee_id": employee.id,
+            "employee_code": employee.employee_code,
+            "name": employee.name,
+            "company_name": employee.company_name,
+            "department_name": employee.department_name,
+            "phone": employee.phone,
+            "charged": charged_value,
+            "paid": paid_value,
+            "balance": round(charged_value - paid_value, 2),
+        })
+    rows.sort(key=lambda item: (-item["balance"], item["name"]))
+    return {
+        "month": month,
+        "totals": {
+            "charged": round(sum(r["charged"] for r in rows), 2),
+            "paid": round(sum(r["paid"] for r in rows), 2),
+            "balance": round(sum(r["balance"] for r in rows), 2),
+            "employees": len(rows),
+        },
+        "items": rows,
+    }
+
+
+def _payment_out(row: EmployeePayment) -> dict:
+    return {
+        "id": row.id,
+        "employee_id": row.employee_id,
+        "employee_code": row.employee_code,
+        "employee_name": row.employee_name_snapshot,
+        "amount": round(float(row.amount or 0), 2),
+        "note": row.note,
+        "month": row.month,
+        "paid_at": row.paid_at,
+    }
+
+
+@router.get("/employees/{employee_id}/payments")
+def employee_payments(
+    employee_id: int,
+    month: str | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*READERS)),
+):
+    employee = db.get(Employee, employee_id)
+    if not employee:
+        _not_found("الموظف غير موجود.")
+    stmt = (
+        select(EmployeePayment)
+        .where(EmployeePayment.employee_id == employee_id)
+        .order_by(EmployeePayment.paid_at.desc())
+        .limit(500)
+    )
+    if month:
+        if not MONTH_PATTERN.match(month):
+            raise HTTPException(status_code=400, detail="صيغة الشهر يجب أن تكون YYYY-MM.")
+        stmt = stmt.where(EmployeePayment.month == month)
+    items = [_payment_out(row) for row in db.scalars(stmt).all()]
+    return {
+        "employee": {
+            "id": employee.id, "employee_code": employee.employee_code,
+            "name": employee.name, "phone": employee.phone,
+        },
+        "summary": sms.account_summary(db, employee, month),
+        "items": items,
+    }
+
+
+@router.post("/employees/{employee_id}/payments")
+def add_payment(
+    employee_id: int,
+    payload: PaymentCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*MANAGERS)),
+):
+    employee = db.get(Employee, employee_id)
+    if not employee:
+        _not_found("الموظف غير موجود.")
+    month = payload.month or sms.month_key()
+    if not MONTH_PATTERN.match(month):
+        raise HTTPException(status_code=400, detail="صيغة الشهر يجب أن تكون YYYY-MM.")
+    payment = EmployeePayment(
+        employee_id=employee.id,
+        employee_code=employee.employee_code,
+        employee_name_snapshot=employee.name,
+        amount=round(float(payload.amount), 2),
+        note=payload.note,
+        month=month,
+        created_by=user.id,
+    )
+    db.add(payment)
+    db.flush()
+    log_action(
+        db, user.id, "employee_payment", "employee", str(employee.id),
+        {"amount": payment.amount, "month": month, "payment_id": payment.id},
+    )
+    if payload.notify_sms:
+        sms.queue_for_payment(db, payment, employee)
+    db.commit()
+    if payload.notify_sms:
+        sms.process_outbox(db)
+    return {
+        "ok": True,
+        "payment": _payment_out(payment),
+        "summary": sms.account_summary(db, employee, month),
+    }
+
+
+@router.delete("/payments/{payment_id}")
+def delete_payment(
+    payment_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(UserRole.admin)),
+):
+    payment = db.get(EmployeePayment, payment_id)
+    if not payment:
+        _not_found("السداد غير موجود.")
+    db.delete(payment)
+    db.commit()
+    return {"ok": True}
+
 
 
 @router.get("/new-employees", response_model=list[EmployeeRequestOut])

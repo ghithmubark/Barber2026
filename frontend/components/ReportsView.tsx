@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Download, FileSpreadsheet, Printer, RefreshCw } from "lucide-react";
+import { CheckCircle2, Download, FileSpreadsheet, Printer, RefreshCw } from "lucide-react";
 import {
   getNewEmployees, getPendingServices, getReportAll, getReportBarbers, getReportSummary,
-  reviewEmployeeRequest, reviewService,
+  reviewEmployeeRequest, reviewService, reviewServicesBatch,
   type EmployeeRequest, type ReportFilters, type ReportItem, type ReportSummary,
   type ServiceItem,
 } from "@/lib/api";
@@ -44,6 +44,9 @@ export default function ReportsView({ initialTab = "overview" }: { initialTab?: 
   const [filters, setFilters] = useState<ReportFilters>(() => presetRange("week"));
   const [preset, setPreset] = useState("week");
   const [notice, setNotice] = useState("");
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [smsNotify, setSmsNotify] = useState(true);
+  const [batchBusy, setBatchBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -114,13 +117,34 @@ export default function ReportsView({ initialTab = "overview" }: { initialTab?: 
 
   const review = async (id: number, status: "approved" | "rejected") => {
     try {
-      await reviewService(id, status);
+      await reviewService(id, status, undefined, smsNotify);
       setNotice(`تم ${status === "approved" ? "اعتماد" : "رفض"} العملية بنجاح.`);
       await load();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "تعذّر تنفيذ العملية.");
     }
   };
+  const batchReview = async (status: "approved" | "rejected") => {
+    if (selected.size === 0) return;
+    setBatchBusy(true);
+    try {
+      const result = await reviewServicesBatch(Array.from(selected), status, smsNotify);
+      const ok = result.results.filter((r) => r.ok).length;
+      const failed = result.results.length - ok;
+      setNotice(
+        `تم ${status === "approved" ? "اعتماد" : "رفض"} ${ok} عملية` +
+        (failed ? `، وفشلت ${failed}` : "") +
+        (status === "approved" && smsNotify ? " — أُرسلت رسائل SMS بالموظفين المضبوطين." : "."),
+      );
+      setSelected(new Set());
+      await load();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "تعذّر تنفيذ العملية.");
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
   const reviewRequest = async (id: number, status: "approved" | "rejected") => {
     try {
       await reviewEmployeeRequest(id, status);
@@ -376,15 +400,48 @@ export default function ReportsView({ initialTab = "overview" }: { initialTab?: 
         <>
           <div className="section-head">
             <h3 className="section-title">العمليات بانتظار الاعتماد ({pending.length})</h3>
+            <div className="section-spacer" />
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--muted)" }}>
+              <input type="checkbox" checked={smsNotify} onChange={(e) => setSmsNotify(e.target.checked)} />
+              إرسال SMS للموظفين عند الاعتماد
+            </label>
+            <button
+              className="primary-btn btn-sm" disabled={selected.size === 0 || batchBusy}
+              onClick={() => void batchReview("approved")}
+            >
+              <CheckCircle2 size={14} /> اعتماد المحدد ({selected.size})
+            </button>
+            <button
+              className="danger-btn btn-sm" disabled={selected.size === 0 || batchBusy}
+              onClick={() => void batchReview("rejected")}
+            >
+              رفض المحدد
+            </button>
+            <button
+              className="ghost-btn btn-sm" disabled={pending.length === 0 || batchBusy}
+              onClick={() => setSelected(new Set(pending.map((p) => p.id)))}
+            >
+              تحديد الكل
+            </button>
           </div>
           <div className="table-card" style={{ marginBottom: 20 }}>
             <div className="table-scroll">
               <table className="table">
-                <thead><tr><th>رقم العملية</th><th>الحلاق</th><th>كود الموظف</th><th>المبلغ</th><th>التاريخ</th><th>إجراء</th></tr></thead>
+                <thead><tr><th></th><th>رقم العملية</th><th>الحلاق</th><th>كود الموظف</th><th>المبلغ</th><th>التاريخ</th><th>إجراء</th></tr></thead>
                 <tbody>
-                  {pending.length === 0 && <tr><td colSpan={6}><div className="empty">لا توجد عمليات بانتظار</div></td></tr>}
+                  {pending.length === 0 && <tr><td colSpan={7}><div className="empty">لا توجد عمليات بانتظار</div></td></tr>}
                   {pending.map((row) => (
                     <tr key={row.id}>
+                      <td>
+                        <input
+                          type="checkbox" checked={selected.has(row.id)}
+                          onChange={(e) => setSelected((prev) => {
+                            const next = new Set(prev);
+                            if (e.target.checked) next.add(row.id); else next.delete(row.id);
+                            return next;
+                          })}
+                        />
+                      </td>
                       <td><strong>{row.service_number}</strong></td>
                       <td>{row.barber_name_snapshot}</td>
                       <td>{row.employee_code}{row.needs_review && <span className="status status-pending" style={{ marginInlineStart: 6 }}>موظف جديد</span>}</td>

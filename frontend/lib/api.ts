@@ -445,11 +445,115 @@ export async function getAdminOptions(): Promise<Options> {
 export async function getPendingServices(): Promise<ServiceItem[]> {
   return request<ServiceItem[]>("/api/admin/pending");
 }
-export async function reviewService(id: number, status: "approved" | "rejected", note?: string) {
+export async function reviewService(
+  id: number, status: "approved" | "rejected", note?: string, notify_sms = true,
+) {
   return request(`/api/admin/services/${id}/review`, {
-    method: "POST", body: JSON.stringify({ status, note }),
+    method: "POST", body: JSON.stringify({ status, note, notify_sms }),
   });
 }
+export async function reviewServicesBatch(
+  ids: number[], status: "approved" | "rejected", notify_sms = true,
+): Promise<{ ok: boolean; results: Array<{ id: number; ok: boolean; status?: string; error?: string }> }> {
+  return request("/api/admin/services/review-batch", {
+    method: "POST", body: JSON.stringify({ ids, status, notify_sms }),
+  });
+}
+
+export interface SmsSettings {
+  enabled: boolean;
+  provider: string;
+  api_url: string;
+  api_key_set: boolean;
+  sender: string;
+  approved_template: string;
+  payment_template: string;
+}
+
+export interface SmsMessage {
+  id: number;
+  employee_code: string;
+  employee_name: string | null;
+  phone: string | null;
+  body: string;
+  status: "pending" | "sent" | "failed" | "no_phone";
+  provider: string | null;
+  attempts: number;
+  error: string | null;
+  service_id: number | null;
+  payment_id: number | null;
+  created_at: string;
+  sent_at: string | null;
+}
+
+export async function getSmsSettings(): Promise<SmsSettings> {
+  return request<SmsSettings>("/api/admin/sms-settings");
+}
+export async function updateSmsSettings(payload: Partial<SmsSettings> & { api_key?: string; enabled?: boolean }) {
+  return request<SmsSettings>("/api/admin/sms-settings", {
+    method: "PUT", body: JSON.stringify(payload),
+  });
+}
+export async function getSmsMessages(status?: string): Promise<SmsMessage[]> {
+  const query = status && status !== "all" ? `?status=${status}` : "";
+  return request<SmsMessage[]>(`/api/admin/sms-messages${query}`);
+}
+export async function resendSms(id: number) {
+  return request<{ sent: number; failed: number }>(`/api/admin/sms-messages/${id}/resend`, { method: "POST" });
+}
+
+export interface AccountRow {
+  employee_id: number;
+  employee_code: string;
+  name: string;
+  company_name: string | null;
+  department_name: string | null;
+  phone: string | null;
+  charged: number;
+  paid: number;
+  balance: number;
+}
+export interface AccountsResponse {
+  month: string;
+  totals: { charged: number; paid: number; balance: number; employees: number };
+  items: AccountRow[];
+}
+export async function getAccounts(month?: string, search?: string): Promise<AccountsResponse> {
+  const params = new URLSearchParams();
+  if (month) params.set("month", month);
+  if (search) params.set("search", search);
+  const query = params.toString();
+  return request<AccountsResponse>(`/api/admin/accounts${query ? `?${query}` : ""}`);
+}
+export interface EmployeePayment {
+  id: number;
+  employee_id: number;
+  employee_code: string;
+  employee_name: string;
+  amount: number;
+  note: string | null;
+  month: string;
+  paid_at: string;
+}
+export async function getEmployeePayments(employeeId: number, month?: string) {
+  return request<{
+    employee: { id: number; employee_code: string; name: string; phone: string | null };
+    summary: { month: string; charged: number; paid: number; balance: number };
+    items: EmployeePayment[];
+  }>(`/api/admin/employees/${employeeId}/payments${month ? `?month=${month}` : ""}`);
+}
+export async function addEmployeePayment(
+  employeeId: number, payload: { amount: number; note?: string; month?: string; notify_sms?: boolean },
+) {
+  return request<{ ok: boolean; payment: EmployeePayment; summary: { charged: number; paid: number; balance: number } }>(
+    `/api/admin/employees/${employeeId}/payments`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+export async function deletePayment(id: number) {
+  return request(`/api/admin/payments/${id}`, { method: "DELETE" });
+}
+
 export interface EmployeeRequest {
   id: number;
   service_id: number | null;

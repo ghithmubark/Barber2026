@@ -4,14 +4,23 @@ import { useEffect, useMemo, useState } from "react";
 import { Pencil, RefreshCw, Trash2, UserPlus, Users, X } from "lucide-react";
 import AppShell from "@/components/AppShell";
 import {
-  addAdminUser, addBarber, addEmployee, deleteAdminUser, deleteBarber, deleteEmployee,
-  getAdminBarbers, getAdminEmployees, getAdminOptions, getAdminUsers, importEmployees,
-  reset2fa, updateAdminUser, updateBarber, updateEmployee,
-  type Employee, type Options, type User,
+  addAdminUser, addBarber, addEmployee, addEmployeePayment, deleteAdminUser, deleteBarber,
+  deleteEmployee, getAccounts, getAdminBarbers, getAdminEmployees, getAdminOptions,
+  getAdminUsers, getEmployeePayments, getSmsMessages, getSmsSettings, importEmployees,
+  resendSms, reset2fa, updateAdminUser, updateBarber, updateEmployee, updateSmsSettings,
+  type AccountRow, type AccountsResponse, type Employee, type EmployeePayment, type Options,
+  type SmsMessage, type SmsSettings, type User,
 } from "@/lib/api";
 import { useAuthGuard } from "@/lib/authGuard";
 
-type Tab = "barbers" | "employees" | "users";
+type Tab = "barbers" | "employees" | "users" | "sms" | "accounts";
+
+const now = new Date();
+const CURRENT_MONTH = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+
+const SMS_STATUS_LABEL: Record<string, string> = {
+  sent: "أُرسلت", pending: "بانتظار الإرسال", failed: "فشلت", no_phone: "بلا رقم هاتف",
+};
 type EditTarget =
   | { type: "barber"; item: User }
   | { type: "employee"; item: Employee }
@@ -35,6 +44,17 @@ export default function AdminPage() {
   const [employeePage, setEmployeePage] = useState(1);
   const [employeeSize, setEmployeeSize] = useState(25);
 
+  const [smsSettings, setSmsSettings] = useState<SmsSettings | null>(null);
+  const [smsForm, setSmsForm] = useState({ api_key: "" });
+  const [smsMessages, setSmsMessages] = useState<SmsMessage[]>([]);
+  const [smsFilter, setSmsFilter] = useState("all");
+  const [accounts, setAccounts] = useState<AccountsResponse | null>(null);
+  const [accountMonth, setAccountMonth] = useState(CURRENT_MONTH);
+  const [accountSearch, setAccountSearch] = useState("");
+  const [paymentTarget, setPaymentTarget] = useState<AccountRow | null>(null);
+  const [paymentForm, setPaymentForm] = useState({ amount: "", note: "", notify_sms: false });
+  const [payments, setPayments] = useState<EmployeePayment[]>([]);
+
   const [barberForm, setBarberForm] = useState({ username: "", full_name: "", password: "", barber_code: "" });
   const [employeeForm, setEmployeeForm] = useState({
     employee_code: "", name: "", department_name: "", company_name: "", job_title: "", phone: "",
@@ -57,6 +77,64 @@ export default function AdminPage() {
   };
 
   useEffect(() => { if (user) void load(); }, [user?.id, search]);
+
+  useEffect(() => {
+    if (!user) return;
+    if (tab === "sms") {
+      void getSmsSettings().then(setSmsSettings).catch(() => {});
+      void getSmsMessages(smsFilter).then(setSmsMessages).catch(() => {});
+    }
+  }, [tab, user?.id, smsFilter]);
+
+  useEffect(() => {
+    if (!user || tab !== "accounts") return;
+    void getAccounts(accountMonth, accountSearch || undefined).then(setAccounts).catch(() => {});
+  }, [tab, user?.id, accountMonth, accountSearch]);
+
+  const openPayment = async (row: AccountRow) => {
+    setPaymentTarget(row);
+    setPaymentForm({ amount: "", note: "", notify_sms: false });
+    try {
+      const data = await getEmployeePayments(row.employee_id, accountMonth);
+      setPayments(data.items);
+    } catch {
+      setPayments([]);
+    }
+  };
+
+  const savePayment = async () => {
+    if (!paymentTarget) return;
+    const amount = Number(paymentForm.amount);
+    if (!Number.isFinite(amount) || amount <= 0) { setError("أدخل مبلغاً صحيحاً للسداد."); return; }
+    await run(async () => {
+      await addEmployeePayment(paymentTarget.employee_id, {
+        amount, note: paymentForm.note || undefined, month: accountMonth,
+        notify_sms: paymentForm.notify_sms,
+      });
+      const data = await getEmployeePayments(paymentTarget.employee_id, accountMonth);
+      setPayments(data.items);
+      setPaymentTarget(null);
+      const refreshed = await getAccounts(accountMonth, accountSearch || undefined);
+      setAccounts(refreshed);
+    }, "تم تسجيل السداد وتحديث الحساب.");
+  };
+
+  const saveSmsSettings = async () => {
+    if (!smsSettings) return;
+    await run(async () => {
+      const updated = await updateSmsSettings({
+        enabled: smsSettings.enabled,
+        provider: smsSettings.provider,
+        api_url: smsSettings.api_url,
+        api_key: smsForm.api_key || undefined,
+        sender: smsSettings.sender,
+        approved_template: smsSettings.approved_template,
+        payment_template: smsSettings.payment_template,
+      });
+      setSmsSettings(updated);
+      setSmsForm({ api_key: "" });
+    }, "تم حفظ إعدادات SMS.");
+  };
 
   const run = async (action: () => Promise<unknown>, success: string) => {
     setBusy(true); setError(""); setNotice("");
@@ -132,7 +210,7 @@ export default function AdminPage() {
       {notice && <div className="alert success">{notice}</div>}
 
       <div className="chips" style={{ marginBottom: 16 }}>
-        {([["barbers", "الحلاقون"], ["employees", "الموظفون"], ["users", "المستخدمون"]] as Array<[Tab, string]>).map(([key, label]) => (
+        {([["barbers", "الحلاقون"], ["employees", "الموظفون"], ["users", "المستخدمون"], ["sms", "رسائل SMS"], ["accounts", "الحسابات والسداد"]] as Array<[Tab, string]>).map(([key, label]) => (
           <button key={key} className={`chip ${tab === key ? "active" : ""}`} onClick={() => setTab(key)}>{label}</button>
         ))}
         <div className="section-spacer" />
@@ -312,6 +390,188 @@ export default function AdminPage() {
               </table>
             </div>
           </div>
+        </>
+      )}
+
+      {tab === "sms" && (
+        <>
+          <div className="section-head"><h3 className="section-title">إعدادات بوابة الرسائل النصية</h3></div>
+          {!smsSettings ? (
+            <div className="skeleton" style={{ height: 200 }} />
+          ) : (
+            <div className="form-panel card" style={{ marginBottom: 18 }}>
+              <div className="form-grid">
+                <div className="field">
+                  <label>حالة الإرسال</label>
+                  <select className="select" value={smsSettings.enabled ? "1" : "0"} onChange={(e) => setSmsSettings({ ...smsSettings, enabled: e.target.value === "1" })}>
+                    <option value="1">مفعّل</option><option value="0">معطّل (تسجيل فقط)</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label>مزوّد الخدمة</label>
+                  <select className="select" value={smsSettings.provider} onChange={(e) => setSmsSettings({ ...smsSettings, provider: e.target.value })}>
+                    <option value="generic_http">HTTP عام (بوابة محلية)</option>
+                    <option value="twilio">Twilio</option>
+                    <option value="log">تسجيل فقط</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label>عنوان البوابة (API URL)</label>
+                  <input className="input" dir="ltr" value={smsSettings.api_url} onChange={(e) => setSmsSettings({ ...smsSettings, api_url: e.target.value })} placeholder="https://sms-provider.example/api/send" />
+                </div>
+                <div className="field">
+                  <label>مفتاح API</label>
+                  <input className="input" dir="ltr" type="password" value={smsForm.api_key} onChange={(e) => setSmsForm({ ...smsForm, api_key: e.target.value })} placeholder={smsSettings.api_key_set ? "محفوظ مسبقاً — اتركه فارغاً للإبقاء" : "أدخل المفتاح"} />
+                </div>
+                <div className="field">
+                  <label>اسم المرسل</label>
+                  <input className="input" value={smsSettings.sender} onChange={(e) => setSmsSettings({ ...smsSettings, sender: e.target.value })} />
+                </div>
+                <div className="field full">
+                  <label>قالب رسالة الاعتماد</label>
+                  <textarea className="textarea" value={smsSettings.approved_template} onChange={(e) => setSmsSettings({ ...smsSettings, approved_template: e.target.value })} />
+                  <span className="hint">المتغيرات: {"{name} {amount} {total} {code}"} — total هو إجمالي الشهر.</span>
+                </div>
+                <div className="field full">
+                  <label>قالب رسالة السداد</label>
+                  <textarea className="textarea" value={smsSettings.payment_template} onChange={(e) => setSmsSettings({ ...smsSettings, payment_template: e.target.value })} />
+                  <span className="hint">المتغيرات: {"{name} {amount} {balance} {total} {code}"}</span>
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <button className="primary-btn" disabled={busy || user?.role !== "admin"} onClick={() => void saveSmsSettings()}>حفظ الإعدادات</button>
+                {user?.role !== "admin" && <span style={{ color: "var(--muted)", fontSize: 12 }}>التعديل متاح لمدير النظام فقط.</span>}
+              </div>
+            </div>
+          )}
+
+          <div className="section-head">
+            <h3 className="section-title">سجل الرسائل</h3>
+            <div className="section-spacer" />
+            <select className="select" style={{ width: 160 }} value={smsFilter} onChange={(e) => setSmsFilter(e.target.value)}>
+              <option value="all">الكل</option><option value="sent">أُرسلت</option>
+              <option value="pending">بانتظار</option><option value="failed">فشلت</option>
+              <option value="no_phone">بلا رقم هاتف</option>
+            </select>
+          </div>
+          <div className="table-card">
+            <div className="table-scroll">
+              <table className="table">
+                <thead><tr><th>الموظف</th><th>الهاتف</th><th>النص</th><th>الحالة</th><th>التاريخ</th><th>إجراء</th></tr></thead>
+                <tbody>
+                  {smsMessages.length === 0 && <tr><td colSpan={6}><div className="empty">لا توجد رسائل</div></td></tr>}
+                  {smsMessages.map((m) => (
+                    <tr key={m.id}>
+                      <td>{m.employee_name || m.employee_code}<small><br />{m.employee_code}</small></td>
+                      <td dir="ltr">{m.phone || "—"}</td>
+                      <td style={{ whiteSpace: "normal", minWidth: 260 }}>{m.body}</td>
+                      <td>
+                        <span className={`status ${m.status === "sent" ? "status-approved" : m.status === "failed" || m.status === "no_phone" ? "status-rejected" : "status-pending"}`}>
+                          {SMS_STATUS_LABEL[m.status] || m.status}
+                        </span>
+                        {m.error && <small style={{ display: "block", color: "var(--danger)" }}>{m.error}</small>}
+                      </td>
+                      <td>{new Date(m.created_at).toLocaleString("ar-EG-u-nu-latn", { dateStyle: "short", timeStyle: "short" })}</td>
+                      <td>
+                        {m.status !== "sent" && m.phone && (
+                          <button className="secondary-btn btn-sm" disabled={busy} onClick={() => void run(async () => {
+                            await resendSms(m.id);
+                            setSmsMessages(await getSmsMessages(smsFilter));
+                          }, "تمت إعادة الإرسال.")}>إعادة إرسال</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+
+      {tab === "accounts" && (
+        <>
+          <div className="stats-grid">
+            <div className="metric primary"><div className="metric-label">إجمالي المستحق</div><div className="metric-value">{accounts?.totals.charged.toFixed(2) || "0.00"}</div><div className="metric-foot">شهر {accountMonth}</div></div>
+            <div className="metric good"><div className="metric-label">المسدَّد</div><div className="metric-value">{accounts?.totals.paid.toFixed(2) || "0.00"}</div></div>
+            <div className="metric warn"><div className="metric-label">المتبقي</div><div className="metric-value">{accounts?.totals.balance.toFixed(2) || "0.00"}</div></div>
+            <div className="metric"><div className="metric-label">الموظفون</div><div className="metric-value">{accounts?.totals.employees || 0}</div></div>
+          </div>
+
+          <div className="filters">
+            <input className="input" type="month" value={accountMonth} onChange={(e) => setAccountMonth(e.target.value || CURRENT_MONTH)} />
+            <input className="input" placeholder="بحث بالكود أو الاسم" value={accountSearch} onChange={(e) => setAccountSearch(e.target.value)} />
+          </div>
+
+          <div className="table-card">
+            <div className="table-scroll">
+              <table className="table">
+                <thead><tr><th>الكود</th><th>الاسم</th><th>الشركة</th><th>الهاتف</th><th>المستحق</th><th>المسدَّد</th><th>المتبقي</th><th>إجراء</th></tr></thead>
+                <tbody>
+                  {(accounts?.items || []).filter((r) => r.charged > 0 || r.paid > 0).slice(0, 300).map((row) => (
+                    <tr key={row.employee_id} className={row.balance > 0 ? "row-pending" : ""}>
+                      <td><strong>{row.employee_code}</strong></td>
+                      <td>{row.name}</td>
+                      <td>{row.company_name || "—"}</td>
+                      <td dir="ltr">{row.phone || "—"}</td>
+                      <td>{row.charged.toFixed(2)}</td>
+                      <td>{row.paid.toFixed(2)}</td>
+                      <td><strong>{row.balance.toFixed(2)}</strong></td>
+                      <td><button className="secondary-btn btn-sm" onClick={() => void openPayment(row)}>تسديد</button></td>
+                    </tr>
+                  ))}
+                  {(accounts?.items || []).every((r) => r.charged === 0 && r.paid === 0) && (
+                    <tr><td colSpan={8}><div className="empty">لا توجد حسابات في هذا الشهر</div></td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div className="table-pager"><span>تظهر أول 300 حساب بالترتيب حسب المتبقي</span></div>
+          </div>
+
+          {paymentTarget && (
+            <div className="modal-backdrop" onClick={() => setPaymentTarget(null)}>
+              <div className="modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+                <div className="modal-head">
+                  <h3>سداد لحساب {paymentTarget.name}</h3>
+                  <div className="section-spacer" />
+                  <button className="icon-btn" onClick={() => setPaymentTarget(null)} aria-label="إغلاق"><X size={16} /></button>
+                </div>
+                <div className="modal-body">
+                  <div className="detail-grid" style={{ marginBottom: 14 }}>
+                    <div className="detail-item"><div className="k">المستحق</div><div className="v">{paymentTarget.charged.toFixed(2)}</div></div>
+                    <div className="detail-item"><div className="k">المسدَّد</div><div className="v">{paymentTarget.paid.toFixed(2)}</div></div>
+                    <div className="detail-item"><div className="k">المتبقي</div><div className="v">{paymentTarget.balance.toFixed(2)}</div></div>
+                    <div className="detail-item"><div className="k">الشهر</div><div className="v">{accountMonth}</div></div>
+                  </div>
+                  <div className="form-grid">
+                    <div className="field"><label>المبلغ المسدَّد</label><input className="input" type="number" min="0" step="0.01" value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} /></div>
+                    <div className="field"><label>ملاحظة</label><input className="input" value={paymentForm.note} onChange={(e) => setPaymentForm({ ...paymentForm, note: e.target.value })} placeholder="نقداً / تحويل..." /></div>
+                    <div className="field full" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <input id="pay-sms" type="checkbox" checked={paymentForm.notify_sms} onChange={(e) => setPaymentForm({ ...paymentForm, notify_sms: e.target.checked })} />
+                      <label htmlFor="pay-sms">إرسال رسالة SMS للموظف بإيصال السداد</label>
+                    </div>
+                  </div>
+                  {payments.length > 0 && (
+                    <div style={{ marginTop: 16 }}>
+                      <div className="section-title" style={{ fontSize: 14, marginBottom: 6 }}>سداد سابق لهذا الشهر</div>
+                      {payments.map((p) => (
+                        <div key={p.id} className="rank-row">
+                          <div className="rank-name" style={{ width: "auto", flex: 1 }}>{p.note || "سداد"}</div>
+                          <div>{p.amount.toFixed(2)}</div>
+                          <div className="rank-value">{new Date(p.paid_at).toLocaleDateString("ar-EG-u-nu-latn")}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="modal-actions">
+                  <button className="primary-btn" disabled={busy} onClick={() => void savePayment()}>حفظ السداد</button>
+                  <button className="ghost-btn" onClick={() => setPaymentTarget(null)}>إلغاء</button>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
 

@@ -181,7 +181,12 @@ def create_service(db: Session, user: User, payload: ServiceCreate) -> ServiceRe
 
 
 def review_service(
-    db: Session, manager: User, record_id: int, status: str, note: str | None = None
+    db: Session,
+    manager: User,
+    record_id: int,
+    status: str,
+    note: str | None = None,
+    notify_sms: bool = True,
 ) -> ServiceRecord:
     record = db.get(ServiceRecord, record_id)
     if not record:
@@ -254,7 +259,18 @@ def review_service(
         str(record.id),
         {"status": status, "service_number": record.service_number, "note": note},
     )
+    sms_queued = None
+    if status == "approved" and notify_sms:
+        from app.services import sms
+
+        db.flush()
+        message = sms.queue_for_service(db, record)
+        sms_queued = message.id if message else None
     db.commit()
+    if sms_queued is not None:
+        from app.services import sms
+
+        sms.process_outbox(db)
     db.refresh(record)
     return record
 

@@ -206,6 +206,11 @@ def _apply(db: Session, user: User, op: SyncOperationIn) -> str | None:
             body=f"العملية {record.service_number}: {status}.",
             link="/services",
         ))
+        if status == "approved" and payload.get("notify_sms", True):
+            from app.services import sms
+
+            db.flush()
+            sms.queue_for_service(db, record)
         return str(record.id)
 
     if kind == "employee.create":
@@ -259,4 +264,8 @@ def apply_operations(
         except Exception as exc:
             errors.append({"op_id": op.op_id, "error": str(exc)[:200]})
     db.commit()
+    if applied:
+        from app.services import sms
+
+        sms.process_outbox(db)
     return {"ok": True, "applied": applied, "skipped": skipped, "errors": errors}
