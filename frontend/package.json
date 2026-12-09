@@ -7,15 +7,18 @@
   },
   "scripts": {
     "dev": "next dev -p 2288",
+    "prebuild": "node scripts/sync-version.mjs",
     "build": "next build --webpack && node scripts/serve-export.mjs",
     "start": "next start -p 2288",
     "typecheck": "tsc --noEmit",
-    "serve": "node scripts/serve-static.mjs"
+    "serve": "node scripts/serve-static.mjs",
+    "bundle": "node scripts/make-web-bundle.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.2",
     "@capacitor/cli": "^8.5.2",
     "@capacitor/core": "^8.5.2",
+    "@capgo/capacitor-updater": "^8.54.2",
     "lucide-react": "0.544.0",
     "next": "16.4.6",
     "qrcode-generator": "^2.0.4",

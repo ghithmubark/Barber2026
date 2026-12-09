@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Cairo } from "next/font/google";
 import "./globals.css";
 import ThemeApplier from "@/components/ThemeApplier";
+import NativeUpdater from "@/components/NativeUpdater";
 
 const cairo = Cairo({
   subsets: ["arabic", "latin"],
@@ -19,6 +20,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="ar" dir="rtl" className={cairo.variable}>
       <body>
         <ThemeApplier />
+        <NativeUpdater />
         {children}
       </body>
     </html>

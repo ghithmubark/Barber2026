@@ -130,3 +130,14 @@ POST /api/admin/employees/import
 - عند أول دخول بعد تسجيل الدخول يُطلب رمز PIN مكوّن من 6 أرقام لفتح الخزنة.
 - إرسال العمليات واعتمادها يتم مباشرة إلى الخادم عند الاتصال، مع بقاء النسخة المحلية للعرض دون إنترنت.
 - لتغيير عنوان الخادم من الجوال: «حسابي → عنوان الخادم».
+
+### التحديثات عن بُعد (OTA) والجسر الأصلي
+
+- **OTA موقّع:** `npm run bundle` يبني حزمة ويب مشفّرة (AES-128-CBC) وموقّعة (RSA-SHA256) في
+  `backend/updates/`، ويقدّمها الخادم عبر `/api/app/updates` و`/api/app/bundle/{file}`.
+  المفتاح العام `frontend/ota-public.pem` يُلتزم في Git، والخاص `frontend/ota/ota-private.pem`
+  محفوظ لديك فقط (لا ترفعه). التطبيق يتحقق من التوقيع ويرفض أي حزمة غير موقّعة.
+- لنشر تحديث جديد: ارفع `VERSION.txt` → `npm run build` → `npm run bundle` → التزم
+  `backend/updates/latest.json` والحزمة المشار إليها → الدفع إلى GitHub.
+- **الجسر الأصلي `SalonNative`:** طباعة PDF عبر طابعة النظام، مشاركة نص، فتح/مشاركة ملفات Excel المُصدَّرة، وتنبيه قصير
+  (`frontend/lib/nativeBridge.ts` + `SalonNativePlugin.java`).

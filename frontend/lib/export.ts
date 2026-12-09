@@ -1,5 +1,7 @@
 "use client";
 
+import { nativeOpenFile, nativePrint } from "@/lib/nativeBridge";
+
 /** تصدير التقارير إلى Excel (SpreadsheetML) وPDF/طباعة — بنفس آلية تطبيق الرحلات. */
 
 export interface ReportSection {
@@ -31,8 +33,18 @@ function styleFor(value: unknown): string {
   return tone === "bad" ? "bad" : tone === "warn" ? "warn" : tone === "good" ? "good" : "";
 }
 
-function downloadContent(filename: string, content: string, mime: string): void {
-  const blob = new Blob(["\uFEFF" + content], { type: `${mime};charset=utf-8` });
+function toBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+async function downloadContent(filename: string, content: string, mime: string): Promise<void> {
+  const withBom = "\uFEFF" + content;
+  // على Android يُسلَّم الملف للتطبيقات الأصلية (مشاركة/فتح) بدل الاعتماد على متصفح.
+  if (await nativeOpenFile(filename, mime, toBase64(withBom))) return;
+  const blob = new Blob([withBom], { type: `${mime};charset=utf-8` });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -92,7 +104,7 @@ export function downloadSectionsXls(
     `<Styles>${styles}</Styles>` +
     `<Worksheet ss:Name="${esc(sheetName).slice(0, 30)}"><Table>${body}</Table></Worksheet>` +
     "</Workbook>";
-  downloadContent(filename, xml, "application/vnd.ms-excel");
+  void downloadContent(filename, xml, "application/vnd.ms-excel");
 }
 
 const PRINT_CSS = `
@@ -133,11 +145,11 @@ function printHtml(html: string): void {
   else frame.onload = () => setTimeout(run, 250);
 }
 
-export function printReportSections(
+export async function printReportSections(
   title: string,
   meta: string[],
   sections: ReportSection[],
-): void {
+): Promise<void> {
   let content = `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${PRINT_CSS}</style></head><body>`;
   content += `<h1>${esc(title)}</h1>`;
   for (const line of meta || []) content += `<p class="meta">${esc(line)}</p>`;
@@ -152,6 +164,7 @@ export function printReportSections(
     content += "</tbody></table>";
   }
   content += `<p class="foot">نظام صالون الحلاقة — ${new Date().toLocaleDateString("ar-EG-u-nu-latn")}</p></body></html>`;
+  if (await nativePrint(title, content)) return;
   printHtml(content);
 }
 
@@ -179,7 +192,7 @@ export function printTableReport(
   rows: Array<Array<string | number>>,
   meta: string[] = [],
 ): void {
-  printReportSections(title, meta, tableAsSections(title, headers, rows));
+  void printReportSections(title, meta, tableAsSections(title, headers, rows));
 }
 
 export function copyText(text: string): void {
