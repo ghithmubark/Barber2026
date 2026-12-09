@@ -129,6 +129,7 @@ def startup():
 
 
 @app.get("/health", include_in_schema=False)
+@app.head("/health", include_in_schema=False)
 def health():
     return {"status": "ok"}
 
@@ -137,6 +138,7 @@ DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 
 @app.get("/", include_in_schema=False)
+@app.head("/", include_in_schema=False)
 def index():
     candidate = DIST_DIR / "index.html"
     if candidate.is_file():
