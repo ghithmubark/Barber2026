@@ -96,11 +96,25 @@ POST /api/admin/employees/import
 
 ## النشر على Render
 
-1. ارفع المشروع إلى GitHub (مع `render.yaml` في الجذر).
-2. أنشئ Supabase وخذ **Session pooler** connection string.
-3. Render → New → Blueprint، ثم أدخل `DATABASE_URL` و`BOOTSTRAP_ADMIN_PASSWORD` كأسرار.
-4. الخدمتان `salon-api` و`salon-web` تُنشآن تلقائياً. اضبط `NEXT_PUBLIC_API_URL` على رابط الـ API.
-5. لا ترفع ملفات `.env` ولا كلمات المرور إلى Git.
+### خدمة Docker واحدة (مثل خدمة `Barber2026`)
+
+الـ `Dockerfile` في الجذر يبني الواجهة ويشغّل API والواجهة معاً على `$PORT`
+(الخادم يقدّم `frontend/dist` للتوجيه الداخلي). أضف متغيرات البيئة في Render:
+
+- `DATABASE_URL` = Supabase Session pooler (أو اتركه فارغاً لقاعدة SQLite داخل الحاوية).
+- `SECRET_KEY` = قيمة عشوائية 32+ حرفاً (**إلزامي في الإنتاج**).
+- `BOOTSTRAP_ADMIN_PASSWORD` = 12 حرفاً على الأقل (لأول تشغيل فقط، ثم يحذف).
+- `PORT` يضبطه Render تلقائياً.
+
+بعد أول commit على `main` سيبدأ النشر تلقائياً.
+
+### Blueprint بخدمتين
+
+`render.yaml` ينشئ `salon-api` و`salon-web` كخدمتين منفصلتين (Python + Node) بدون Docker.
+أدخل `DATABASE_URL` و`BOOTSTRAP_ADMIN_PASSWORD` و`SECRET_KEY` كأسرار،
+واضبط `NEXT_PUBLIC_API_URL` على رابط الـ API.
+
+> لا ترفع ملفات `.env` ولا كلمات المرور إلى Git. في الإنتاج التحقق بخطوتين إلزامي للمديرين.
 
 ## ملاحظات
 
