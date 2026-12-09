@@ -118,6 +118,7 @@ def startup():
             logger.warning("تم إنشاء بيانات أولية جديدة لقاعدة البيانات (بدون طباعة كلمات المرور).")
         if settings.is_production:
             seed.force_demo_password_changes(db)
+        seed.reset_admin_2fa_once(db)
     except Exception as exc:
         if isinstance(exc, RuntimeError):
             raise

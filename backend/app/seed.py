@@ -18,6 +18,7 @@ from app.core.security import hash_password
 from app.models.models import (
     Company,
     Employee,
+    AppSetting,
     ReferenceOption,
     ServiceRecord,
     ServiceStatus,
@@ -187,6 +188,34 @@ def force_demo_password_changes(db: Session) -> None:
         changed = True
     if changed:
         db.commit()
+
+
+def reset_admin_2fa_once(db: Session) -> None:
+    """إعادة ضبط 2FA لحساب admin عند تغيير قيمة RESET_ADMIN_2FA.
+
+    تُستخدم عند فقدان تطبيق المصادقة أو السر: ضع قيمة عشوائية في المتغير،
+    وأعد النشر، ثم سيظهر QR من جديد عند الدخول التالي. تغيير القيمة لاحقاً
+    يسمح بإعادة ضبط أخرى؛ تركها كما هي لا يُعيد الضبط.
+    """
+    token = os.environ.get("RESET_ADMIN_2FA", "").strip()
+    if not token:
+        return
+    marker = db.get(AppSetting, "admin_2fa_reset_nonce")
+    if marker and marker.value == token:
+        return
+    admin = db.scalar(select(User).where(User.username == "admin"))
+    if admin:
+        admin.totp_secret = None
+        admin.totp_enabled = False
+        admin.totp_last_step = None
+        admin.totp_recovery = None
+        admin.token_version = (admin.token_version or 0) + 1
+        logger.warning("تمت إعادة ضبط التحقق بخطوتين لحساب admin بطلب من المشغّل.")
+    if marker is None:
+        marker = AppSetting(key="admin_2fa_reset_nonce")
+        db.add(marker)
+    marker.value = token
+    db.commit()
 
 
 if __name__ == "__main__":
