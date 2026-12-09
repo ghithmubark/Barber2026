@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+*.db
+*.sqlite
+*.sqlite3
+.pytest_cache/
+
+# البيئة والأسرار
+.env
+.env.local
+*.pem
+*.jks
+keystore.properties
+local.properties
+
+# Node / Next
+node_modules/
+.next/
+.next-dev/
+dist/
+out/
+*.tsbuildinfo
+npm-debug.log*
+
+# Capacitor / Android build
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# نظام التشغيل
+Thumbs.db
+desktop.ini
+.DS_Store
