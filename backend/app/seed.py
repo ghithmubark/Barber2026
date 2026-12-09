@@ -168,15 +168,23 @@ def seed_if_empty(db: Session) -> bool:
 
 
 def force_demo_password_changes(db: Session) -> None:
-    """في الإنتاج يُجبر أي حساب بكلمة تجريبية معروفة على تغييرها."""
+    """في الإنتاج: استبدال كلمة admin التجريبية بكلمة Bootstrap إن وُجدت،
+    وإجبار بقية الحسابات التجريبية على تغيير كلمات مرورها."""
     from app.core.security import verify_password
 
+    bootstrap = os.environ.get("BOOTSTRAP_ADMIN_PASSWORD", "").strip()
     changed = False
     for user in db.scalars(select(User)).all():
-        if any(verify_password(password, user.password_hash) for password in DEMO_PASSWORDS):
+        if not any(verify_password(password, user.password_hash) for password in DEMO_PASSWORDS):
+            continue
+        if user.username == "admin" and len(bootstrap) >= 12:
+            user.password_hash = hash_password(bootstrap)
+            user.must_change_password = False
+            logger.warning("تم استبدال كلمة المرور التجريبية لحساب admin بقيمة BOOTSTRAP_ADMIN_PASSWORD.")
+        else:
             user.must_change_password = True
-            changed = True
             logger.warning("حساب تجريبي في الإنتاج يُطلب تغيير كلمة مروره: %s", user.username)
+        changed = True
     if changed:
         db.commit()
 
