@@ -4,7 +4,14 @@ import { fileURLToPath } from "node:url";
 
 const frontendDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = join(frontendDir, "..");
-const version = readFileSync(join(repoRoot, "VERSION.txt"), "utf8").trim();
+let version = "";
+try {
+  version = readFileSync(join(repoRoot, "VERSION.txt"), "utf8").trim();
+} catch {
+  // بيئات البناء التي تنسخ frontend/ فقط (مثل Docker) قد لا تحتوي VERSION.txt.
+  version = (readFileSync(join(frontendDir, "lib", "appVersion.ts"), "utf8").match(/WEB_VERSION = "([^"]+)"/) || [])[1] || "1.0.0";
+  console.warn(`VERSION.txt غير موجود — استخدام النسخة الحالية ${version}`);
+}
 if (!/^\d+\.\d+\.\d+$/.test(version)) {
   console.error(`رقم نسخة غير صالح في VERSION.txt: ${version}`);
   process.exit(1);

@@ -2,6 +2,7 @@
 # مرحلة بناء الواجهة
 FROM node:24 AS web
 WORKDIR /app/frontend
+COPY VERSION.txt /app/VERSION.txt
 COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm install
 COPY frontend/ ./
