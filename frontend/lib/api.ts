@@ -359,6 +359,21 @@ export async function submitService(payload: {
     method: "POST", body: JSON.stringify(payload),
   });
 }
+export async function updateMyService(id: number, payload: {
+  employee_code?: string;
+  amount?: number;
+  service_type?: string;
+  note?: string;
+}): Promise<ServiceItem> {
+  return request<ServiceItem>(`/api/barber/services/${id}`, {
+    method: "PUT", body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteMyService(id: number): Promise<void> {
+  await request(`/api/barber/services/${id}`, { method: "DELETE" });
+}
+
 export async function getBarberNotifications(): Promise<Notice[]> {
   return request<Notice[]>("/api/barber/notifications");
 }
@@ -484,6 +499,36 @@ export async function getReportSummary(filters: ReportFilters): Promise<ReportSu
 }
 export async function getReportBarbers(): Promise<Array<{ barber_code: string; barber_name: string }>> {
   return request("/api/admin/reports/barbers");
+}
+
+// ---------------- المزامنة والعمل دون إنترنت ----------------
+export interface SyncSnapshot {
+  version: number;
+  built_at: string;
+  employees: Employee[];
+  service_types: string[];
+  departments: string[];
+  companies: string[];
+  services: ServiceItem[];
+}
+
+export interface SyncOperation {
+  op_id: string;
+  kind: "service.create" | "service.update" | "service.delete" | "service.review" | "employee.create";
+  entity_id?: string | null;
+  payload: Record<string, unknown>;
+}
+
+export async function getSyncSnapshot(): Promise<SyncSnapshot> {
+  return request<SyncSnapshot>("/api/sync/snapshot");
+}
+
+export async function postSyncOperations(operations: SyncOperation[]) {
+  return request<{
+    ok: boolean; applied: number; skipped: number; errors: Array<{ op_id: string; error: string }>;
+  }>("/api/sync/operations", {
+    method: "POST", body: JSON.stringify({ operations }),
+  });
 }
 
 export function canManage(user: User | null): boolean {

@@ -191,6 +191,7 @@ class AdminPermissionsUpdate(BaseModel):
 class ServiceCreate(BaseModel):
     employee_code: str = Field(min_length=1, max_length=50)
     amount: float = Field(ge=0, le=10_000_000)
+    service_number: str | None = Field(default=None, max_length=150)
     service_type: str = Field(default="حلاقة", max_length=100)
     note: str | None = Field(default=None, max_length=1000)
     employee_name: str | None = Field(default=None, max_length=200)
@@ -217,6 +218,13 @@ class ServiceOut(ORMModel):
     submitted_at: datetime
     decided_at: datetime | None = None
     decided_note: str | None = None
+
+
+class ServiceUpdate(BaseModel):
+    employee_code: str | None = Field(default=None, max_length=50)
+    amount: float | None = Field(default=None, ge=0, le=10_000_000)
+    service_type: str | None = Field(default=None, max_length=100)
+    note: str | None = Field(default=None, max_length=1000)
 
 
 class ServiceReview(BaseModel):

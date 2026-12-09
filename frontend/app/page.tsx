@@ -4,10 +4,11 @@ import { useEffect, useState } from "react";
 import { LockKeyhole, Scissors, ShieldCheck } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { apiLogin, getStoredUser, type LoginResponse } from "@/lib/api";
+import { hasLocalPin, setLocalPin, unlockWithPin, vaultUnlocked } from "@/lib/offlineStore";
 import { hasServerSession } from "@/lib/session";
 import { homeForRole, routePath } from "@/lib/nav";
 
-type Phase = "signin" | "totp" | "setup";
+type Phase = "signin" | "totp" | "setup" | "pin_set" | "pin_unlock";
 
 export default function LoginPage() {
   const [phase, setPhase] = useState<Phase>("signin");
@@ -15,6 +16,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [qr, setQr] = useState("");
+  const [pin, setPin] = useState("");
   const [secret, setSecret] = useState("");
   const [recovery, setRecovery] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -54,9 +56,33 @@ export default function LoginPage() {
       if (data.totp_setup_required) { showSetup(data); return; }
       if (data.totp_required) { setPhase("totp"); return; }
       try { window.localStorage.setItem("salon_last_username", username); } catch {}
-      finish();
+      if (hasLocalPin(username) && vaultUnlocked()) { finish(); return; }
+      setPhase(hasLocalPin(username) ? "pin_unlock" : "pin_set");
+      setPin("");
+      setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذّر تسجيل الدخول.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitPin = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError("");
+    if (!/^\d{6}$/.test(pin)) { setError("يجب إدخال 6 أرقام."); return; }
+    setBusy(true);
+    try {
+      if (phase === "pin_set") {
+        await setLocalPin(username, pin);
+      } else {
+        const ok = await unlockWithPin(username, pin);
+        if (!ok) { setError("رمز PIN غير صحيح."); return; }
+      }
+      await import("@/lib/offlineStore").then((m) => m.refreshSnapshot(username)).catch(() => {});
+      finish();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذّر إعداد الخزنة المحلية.");
     } finally {
       setBusy(false);
     }
@@ -89,6 +115,25 @@ export default function LoginPage() {
           </div>
         )}
 
+        {(phase === "pin_set" || phase === "pin_unlock") ? (
+          <form onSubmit={submitPin} className="form-panel">
+            <div className="alert warning">
+              {phase === "pin_set"
+                ? "اختر رمز PIN مكوّن من 6 أرقام لتشفير بيانات العمل على هذا الجهاز والعمل دون إنترنت."
+                : "أدخل رمز PIN لفتح الخزنة المحلية ومتابعة العمل."}
+            </div>
+            <div className="field">
+              <label>رمز PIN</label>
+              <input
+                className="input" type="password" inputMode="numeric" maxLength={6}
+                value={pin} onChange={(e) => setPin(e.target.value)} placeholder="••••••" required autoFocus
+              />
+            </div>
+            <button className="primary-btn" disabled={busy} style={{ justifyContent: "center" }}>
+              {busy ? "جارٍ التحقق..." : phase === "pin_set" ? "إنشاء الخزنة والمتابعة" : "فتح الخزنة والمتابعة"}
+            </button>
+          </form>
+        ) : (
         <form onSubmit={submit} className="form-panel">
           <div className="field">
             <label>اسم المستخدم</label>
@@ -123,6 +168,7 @@ export default function LoginPage() {
             </button>
           )}
         </form>
+        )}
 
         <div className="login-features">
           <span><LockKeyhole size={12} /> جلسات محمية</span>

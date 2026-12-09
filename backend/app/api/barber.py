@@ -3,13 +3,14 @@
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import require_roles
 from app.models.models import (
     Employee,
+    EmployeeRequest,
     Notification,
     ReferenceOption,
     ServiceRecord,
@@ -24,6 +25,7 @@ from app.schemas.schemas import (
     NotificationOut,
     ServiceCreate,
     ServiceOut,
+    ServiceUpdate,
 )
 from app.services.records import create_service, serialize_service
 
@@ -164,6 +166,53 @@ def add_service(
 ):
     record = create_service(db, user, payload)
     return ServiceOut.model_validate(serialize_service(record))
+
+
+@router.put("/services/{service_id}", response_model=ServiceOut)
+def edit_service(
+    service_id: int,
+    payload: ServiceUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*BARBER)),
+):
+    record = _my_service_or_404(db, user, service_id)
+    if record.status != ServiceStatus.pending:
+        raise HTTPException(status_code=400, detail="يمكن تعديل العمليات بانتظار الاعتماد فقط.")
+    if payload.employee_code is not None:
+        code = payload.employee_code.strip()
+        if not code:
+            raise HTTPException(status_code=400, detail="كود الموظف مطلوب.")
+        employee = db.scalar(select(Employee).where(Employee.employee_code == code))
+        record.employee_code = code
+        record.employee_id = employee.id if employee else None
+        record.employee_name_snapshot = employee.name if employee else None
+        record.department_snapshot = employee.department_name if employee else None
+        record.company_snapshot = employee.company_name if employee else None
+        record.needs_review = employee is None
+    if payload.amount is not None:
+        record.amount = round(float(payload.amount), 2)
+    if payload.service_type is not None:
+        record.service_type = payload.service_type
+    if payload.note is not None:
+        record.note = payload.note
+    db.commit()
+    db.refresh(record)
+    return ServiceOut.model_validate(serialize_service(record))
+
+
+@router.delete("/services/{service_id}")
+def remove_service(
+    service_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*BARBER)),
+):
+    record = _my_service_or_404(db, user, service_id)
+    if record.status != ServiceStatus.pending:
+        raise HTTPException(status_code=400, detail="يمكن حذف العمليات بانتظار الاعتماد فقط.")
+    db.execute(delete(EmployeeRequest).where(EmployeeRequest.service_id == record.id))
+    db.delete(record)
+    db.commit()
+    return {"ok": True}
 
 
 @router.get("/notifications", response_model=list[NotificationOut])

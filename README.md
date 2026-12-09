@@ -120,6 +120,13 @@ POST /api/admin/employees/import
 
 - التحقق بخطوتين (TOTP) مفعّل إجبارياً في الإنتاج لحسابات المديرين، واختياري في التطوير.
 - رموز الجلسة مرتبطة بالجهاز (`X-Device-Id`)، مع تجديد مُدوَّر وكشف إعادة الاستخدام.
-- الواجهة جاهزة لـ Capacitor (`frontend/capacitor.config.ts`)؛ لتوليد APK: `npx cap add android` ثم `npx cap sync android`.
-- إرسال العمليات واعتمادها يتم مباشرة إلى الخادم (online-first)؛ الواجهة متجاوبة بالكامل على الجوال.
+## تطبيق الجوال (Capacitor)
+
+- مشروع Android موجود في `frontend/android`، وAPK موقّع جاهز في `handover/salon-barber-v1.0.0-release.apk`
+  (توقيع `CN=Salon Barber System` — لا ترفع `keystore.properties` أو `*.jks` إلى Git).
+- لإعادة البناء: `npm run build` ثم `npx cap sync android` ثم `gradle assembleRelease` من `frontend/android`.
+- **العمل دون إنترنت:** خزنة محلية مشفّرة (AES-GCM + PIN + PBKDF2 600k) تحفظ كشف الموظفين والعمليات.
+  يمكن إضافة/تعديل/حذف العمليات دون اتصال، وتُوضع في طابور عمليات (`/api/sync/operations`) تُزامن تلقائياً عند عودة الاتصال.
+- عند أول دخول بعد تسجيل الدخول يُطلب رمز PIN مكوّن من 6 أرقام لفتح الخزنة.
+- إرسال العمليات واعتمادها يتم مباشرة إلى الخادم عند الاتصال، مع بقاء النسخة المحلية للعرض دون إنترنت.
 - لتغيير عنوان الخادم من الجوال: «حسابي → عنوان الخادم».

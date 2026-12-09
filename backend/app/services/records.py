@@ -121,8 +121,13 @@ def create_service(db: Session, user: User, payload: ServiceCreate) -> ServiceRe
 
     employee = db.scalar(select(Employee).where(Employee.employee_code == code))
     needs_review = employee is None
+    service_number = (payload.service_number or "").strip() or next_service_number(
+        db, user.barber_code or user.username
+    )
+    if db.scalar(select(ServiceRecord.id).where(ServiceRecord.service_number == service_number)):
+        service_number = next_service_number(db, user.barber_code or user.username)
     record = ServiceRecord(
-        service_number=next_service_number(db, user.barber_code or user.username),
+        service_number=service_number,
         barber_id=user.id,
         barber_code_snapshot=user.barber_code or user.username[:10].upper(),
         barber_name_snapshot=user.full_name,

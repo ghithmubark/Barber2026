@@ -3,12 +3,20 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Search, Send, Scissors } from "lucide-react";
 import AppShell from "@/components/AppShell";
-import { getBarberEmployees, getBarberOptions, searchEmployee, submitService, type Employee, type Options } from "@/lib/api";
+import {
+  getBarberEmployees, getBarberOptions, searchEmployee, submitService, type Employee, type Options,
+} from "@/lib/api";
 import { useAuthGuard } from "@/lib/authGuard";
+import { useOnlineStatus } from "@/lib/connectivity";
+import {
+  loadLocalServices, loadLocalSnapshot, localEmployeeLookup, makeLocalService,
+  queueOp, storeLocalServices,
+} from "@/lib/offlineStore";
 import { routePath } from "@/lib/nav";
 
 export default function NewServicePage() {
   const user = useAuthGuard(["barber"]);
+  const online = useOnlineStatus();
   const [code, setCode] = useState("");
   const [amount, setAmount] = useState("");
   const [serviceType, setServiceType] = useState("حلاقة");
@@ -27,6 +35,15 @@ export default function NewServicePage() {
     if (!user) return;
     void getBarberOptions().then(setOptions).catch(() => {});
     void getBarberEmployees().then(setEmployees).catch(() => {});
+    void loadLocalSnapshot(user.username).then((snapshot) => {
+      if (!snapshot) return;
+      setOptions((prev) => ({
+        service_types: prev.service_types.length ? prev.service_types : snapshot.service_types,
+        departments: prev.departments.length ? prev.departments : snapshot.departments,
+        companies: prev.companies.length ? prev.companies : snapshot.companies,
+        job_titles: prev.job_titles,
+      }));
+    }).catch(() => {});
   }, [user?.id]);
 
   const lookup = async () => {
@@ -35,6 +52,14 @@ export default function NewServicePage() {
     if (!value) return;
     const local = employees.find((e) => e.employee_code === value);
     if (local) { setFound(local); return; }
+    const snapshot = await loadLocalSnapshot(user?.username || "").catch(() => null);
+    const offline = localEmployeeLookup(snapshot, value);
+    if (offline) { setFound(offline); setEmployees((prev) => [...prev, offline]); return; }
+    if (snapshot && !online) {
+      setFound(null);
+      setError("الموظف غير موجود في البيانات المحلية — يمكنك إدخال بياناته يدوياً وستُزامن عند الاتصال.");
+      return;
+    }
     try {
       const result = await searchEmployee(value);
       setFound(result);
@@ -46,22 +71,41 @@ export default function NewServicePage() {
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!user) return;
     setError("");
     if (!code.trim()) { setError("أدخل كود الموظف."); return; }
     const value = Number(amount);
     if (!Number.isFinite(value) || value < 0) { setError("أدخل مبلغاً صحيحاً."); return; }
+    const payload = {
+      employee_code: code.trim(),
+      amount: value,
+      service_type: serviceType,
+      note: note || undefined,
+      employee_name: found ? undefined : (employeeName || undefined),
+      department: found ? undefined : (department || undefined),
+      company: found ? undefined : (company || undefined),
+    };
     setBusy(true);
     try {
-      const result = await submitService({
-        employee_code: code.trim(),
-        amount: value,
-        service_type: serviceType,
-        note: note || undefined,
-        employee_name: found ? undefined : (employeeName || undefined),
-        department: found ? undefined : (department || undefined),
-        company: found ? undefined : (company || undefined),
-      });
-      setDone(result.service_number);
+      if (online) {
+        try {
+          const result = await submitService(payload);
+          setDone(result.service_number);
+        } catch (err) {
+          if (!navigator.onLine) throw err;
+          const username = user?.username || "";
+          const { service, op } = makeLocalService(payload, user);
+          await queueOp(username, op);
+          await storeLocalServices(username, [...(await loadLocalServices(username)), service]);
+          setDone(`${service.service_number} (محلي — سيُزامن عند الاتصال)`);
+        }
+      } else {
+        const username = user?.username || "";
+        const { service, op } = makeLocalService(payload, user);
+        await queueOp(username, op);
+        await storeLocalServices(username, [...(await loadLocalServices(username)), service]);
+        setDone(`${service.service_number} (محلي — سيُزامن عند الاتصال)`);
+      }
       setCode(""); setAmount(""); setNote(""); setFound(null); setEmployeeName("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذّر إرسال العملية.");

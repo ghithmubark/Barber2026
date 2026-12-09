@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app import seed
-from app.api import admin, auth, barber, reports
+from app.api import admin, auth, barber, reports, sync
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine, migrate_schema
 
@@ -103,6 +103,7 @@ app.include_router(auth.router)
 app.include_router(barber.router)
 app.include_router(admin.router)
 app.include_router(reports.router)
+app.include_router(sync.router)
 
 
 @app.on_event("startup")

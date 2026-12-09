@@ -8,12 +8,14 @@ import { getBarberDashboard, getBarberNotifications, markNoticeRead, type Notice
 import { useAuthGuard } from "@/lib/authGuard";
 import { routePath } from "@/lib/nav";
 import { shortDate } from "@/lib/reports";
+import { loadLocalServices, listPendingOps } from "@/lib/offlineStore";
 
 export default function DashboardPage() {
   const user = useAuthGuard(["barber"]);
   const [stats, setStats] = useState<Record<string, number>>({});
   const [recent, setRecent] = useState<ServiceItem[]>([]);
   const [notices, setNotices] = useState<Notice[]>([]);
+  const [pendingSync, setPendingSync] = useState(0);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -21,11 +23,21 @@ export default function DashboardPage() {
     let alive = true;
     const load = async () => {
       try {
-        const [dash, notes] = await Promise.all([getBarberDashboard(), getBarberNotifications()]);
+        const [dash, notes, local, ops] = await Promise.all([
+          getBarberDashboard(), getBarberNotifications(),
+          loadLocalServices(user.username).catch(() => []),
+          listPendingOps(user.username).catch(() => []),
+        ]);
         if (alive) {
-          setStats(dash.stats);
-          setRecent(dash.recent || []);
+          const localPending = local.filter((s) => s.id < 0);
+          setStats({
+            ...dash.stats,
+            today_count: (dash.stats.today_count || 0) + localPending.length,
+            pending: (dash.stats.pending || 0) + localPending.length,
+          });
+          setRecent([...localPending, ...(dash.recent || [])].slice(0, 8));
           setNotices(notes.filter((n) => !n.read_at).slice(0, 5));
+          setPendingSync(ops.length);
         }
       } finally {
         if (alive) setLoading(false);
@@ -41,6 +53,11 @@ export default function DashboardPage() {
         <div className="loading-grid">{[0, 1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: 90 }} />)}</div>
       ) : (
         <>
+          {pendingSync > 0 && (
+            <div className="alert warning">
+              {pendingSync} عملية محلية بانتظار المزامنة — ستُرسل تلقائياً عند الاتصال، أو من صفحة «عملياتي».
+            </div>
+          )}
           <div className="stats-grid">
             <div className="metric primary">
               <div className="metric-label">عمليات اليوم</div>
