@@ -166,8 +166,9 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs = 9
 
 async function refreshSession(base: string): Promise<boolean> {
   if (recentlyRefreshed()) return Boolean(getAccessToken());
+  // على الويب تُحفظ رموز الجلسة في كوكيز HttpOnly ولا تظهر للـ JavaScript،
+  // لذلك نطلب التجديد دائماً ونعتمد على الكوكي المرسل تلقائياً (credentials: include).
   const token = getRefreshToken();
-  if (!token) return false;
   try {
     const headers = authHeaders({ "Content-Type": "application/json" });
     const res = await fetchWithTimeout(`${base}/api/auth/refresh`, {
