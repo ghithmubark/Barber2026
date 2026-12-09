@@ -299,7 +299,8 @@ def list_employees(
         like = f"%{search.strip()}%"
         stmt = stmt.where(
             or_(Employee.employee_code.like(like), Employee.name.like(like),
-                Employee.department_name.like(like), Employee.company_name.like(like))
+                Employee.department_name.like(like), Employee.company_name.like(like),
+                Employee.phone.like(like), Employee.job_title.like(like))
         )
     rows = db.scalars(stmt.order_by(Employee.name).limit(5000)).all()
     return [
