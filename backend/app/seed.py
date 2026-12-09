@@ -97,14 +97,14 @@ def run_seed(db: Session) -> None:
             db.add(ReferenceOption(category="service_type", value=value))
 
     sample = [
-        ("80045", "أحمد علي محمد", "مشرف", "الإدارة", "شركة النفط"),
-        ("80112", "محمد حسن علي", "مهندس", "الصيانة", "شركة النفط"),
-        ("80231", "علي أحمد صالح", "فني", "الإنتاج", "شركة النفط"),
-        ("80344", "خالد محمد", "مراقب", "الجودة", "شركة النفط"),
-        ("80455", "حسين عبدالله", "محاسب", "المالية", "شركة الغاز"),
-        ("80566", "عمر سالم", "سائق", "النقل", "شركة الغاز"),
-        ("80677", "فهد ناصر", "إداري", "الإدارة", "شركة الكهرباء"),
-        ("80788", "يوسف إبراهيم", "فني", "الصيانة", "شركة الكهرباء"),
+        ("80045", "أحمد علي محمد", "مشرف", "الإدارة", "السكر"),
+        ("80112", "محمد حسن علي", "مهندس", "الصيانة", "السكر"),
+        ("80231", "علي أحمد صالح", "فني", "الإنتاج", "السكر"),
+        ("80344", "خالد محمد", "مراقب", "الجودة", "السكر"),
+        ("80455", "حسين عبدالله", "محاسب", "المالية", "راس عيسى"),
+        ("80566", "عمر سالم", "سائق", "النقل", "راس عيسى"),
+        ("80677", "فهد ناصر", "إداري", "الإدارة", "راس عيسى"),
+        ("80788", "يوسف إبراهيم", "فني", "الصيانة", "راس عيسى"),
     ]
     for code, name, job, department, company in sample:
         if not db.scalar(select(Employee.id).where(Employee.employee_code == code)):
@@ -186,6 +186,29 @@ def force_demo_password_changes(db: Session) -> None:
             user.must_change_password = True
             logger.warning("حساب تجريبي في الإنتاج يُطلب تغيير كلمة مروره: %s", user.username)
         changed = True
+    if changed:
+        db.commit()
+
+
+def ensure_salon_companies(db: Session) -> None:
+    """شركتا راس عيسى والسكر — بنفس الأسماء والرموز في تطبيق السائقين.
+
+    تُضاف في كل إقلاع (idempotent) حتى تظهر في قوائم الموظفين والعمالء
+    حتى لو كانت قاعدة البيانات تحتوي بالفعل على مستخدمين.
+    """
+    companies = (("RIIC", "راس عيسى"), ("YCSR", "السكر"))
+    changed = False
+    for code, name in companies:
+        if not db.scalar(select(Company.id).where(Company.code == code)):
+            db.add(Company(code=code, name=name, is_active=True))
+            changed = True
+        if not db.scalar(
+            select(ReferenceOption.id).where(
+                ReferenceOption.category == "company", ReferenceOption.value == name
+            )
+        ):
+            db.add(ReferenceOption(category="company", value=name, is_active=True))
+            changed = True
     if changed:
         db.commit()
 

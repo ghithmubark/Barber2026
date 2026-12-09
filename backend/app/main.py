@@ -116,6 +116,7 @@ def startup():
     try:
         if seed.seed_if_empty(db):
             logger.warning("تم إنشاء بيانات أولية جديدة لقاعدة البيانات (بدون طباعة كلمات المرور).")
+        seed.ensure_salon_companies(db)
         if settings.is_production:
             seed.force_demo_password_changes(db)
         seed.reset_admin_2fa_once(db)
