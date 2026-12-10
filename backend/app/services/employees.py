@@ -47,6 +47,19 @@ _ALIASES = {
 }
 
 
+def normalize_phone(value: str | None) -> str | None:
+    """تنظيف رقم الهاتف من محارف الاتجاه والمسافات: يبقي الأرقام و+ فقط."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    cleaned = re.sub(r"[^\d+]", "", text)
+    if cleaned.startswith("00"):
+        cleaned = "+" + cleaned[2:]
+    return cleaned or None
+
+
 def _norm_header(value: str) -> str:
     text = str(value or "").strip()
     text = text.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
@@ -145,7 +158,7 @@ def import_employee_rows(db: Session, rows: list[dict[str, str]]) -> dict:
         employee.job_title = row.get("job_title") or None
         employee.department_name = row.get("department_name") or None
         employee.company_name = row.get("company_name") or None
-        employee.phone = row.get("phone") or None
+        employee.phone = normalize_phone(row.get("phone"))
         employee.gender = row.get("gender") or None
         employee.is_active = True
 

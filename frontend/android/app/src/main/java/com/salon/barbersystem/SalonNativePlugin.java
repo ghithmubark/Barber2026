@@ -251,10 +251,13 @@ public class SalonNativePlugin extends Plugin {
         String to = call.getString("to", "");
         String message = call.getString("message", "");
         Integer subscriptionId = call.getInt("subscriptionId");
-        if (to == null || to.trim().isEmpty() || message == null || message.isEmpty()) {
+        // تنظيف محارف الاتجاه/المسافات: رقم غير نظيف يجعل الشبكة ترفض الرسالة.
+        to = to == null ? "" : to.replaceAll("[^0-9+]", "");
+        if (to.isEmpty() || message == null || message.isEmpty()) {
             call.reject("invalid_arguments");
             return;
         }
+        final String destination = to;
         getActivity().runOnUiThread(() -> {
             try {
                 ensureSmsReceiver();
@@ -272,7 +275,7 @@ public class SalonNativePlugin extends Plugin {
                     SMS_REQUESTS.put(code, request);
                     sentIntents.add(sentIntent(code));
                 }
-                manager.sendMultipartTextMessage(to.trim(), null, parts, sentIntents, null);
+                manager.sendMultipartTextMessage(destination, null, parts, sentIntents, null);
                 new Handler(Looper.getMainLooper()).postDelayed(() -> {
                     synchronized (request) {
                         if (request.done) return;

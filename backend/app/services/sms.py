@@ -156,7 +156,11 @@ def queue_message(
     payment_id: int | None = None,
     phone: str | None = None,
 ) -> SmsMessage:
-    number = (phone if phone is not None else (employee.phone if employee else "")) or ""
+    from app.services.employees import normalize_phone
+
+    number = normalize_phone(
+        phone if phone is not None else (employee.phone if employee else "")
+    ) or ""
     message = SmsMessage(
         employee_id=employee.id if employee else None,
         employee_code=employee_code,

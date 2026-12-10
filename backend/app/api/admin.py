@@ -41,7 +41,7 @@ from app.schemas.schemas import (
     ServiceReviewBatch,
     SmsSettingsUpdate,
 )
-from app.services.employees import import_employee_rows, parse_employee_rows
+from app.services.employees import import_employee_rows, normalize_phone, parse_employee_rows
 from app.services import sms
 from app.services.records import (
     log_action,
@@ -354,7 +354,7 @@ def create_employee(
         job_title=payload.job_title,
         department_name=payload.department_name,
         company_name=payload.company_name,
-        phone=payload.phone,
+        phone=normalize_phone(payload.phone),
         gender=payload.gender,
         is_active=payload.is_active,
     )
@@ -374,6 +374,8 @@ def update_employee(
     if not employee:
         _not_found("الموظف غير موجود.")
     data = payload.model_dump(exclude_none=True)
+    if "phone" in data:
+        data["phone"] = normalize_phone(data["phone"])
     if "employee_code" in data:
         code = str(data["employee_code"]).strip()
         if db.scalar(select(Employee.id).where(Employee.employee_code == code, Employee.id != employee_id)):
