@@ -13,7 +13,9 @@ import {
   type SmsMessage, type SmsSettings, type User,
 } from "@/lib/api";
 import { useAuthGuard } from "@/lib/authGuard";
-import { nativeCanSendSms, nativeSendSms } from "@/lib/nativeBridge";
+import {
+  nativeCanSendSms, nativeListSmsSubscriptions, nativeSendSms, type SmsSubscription,
+} from "@/lib/nativeBridge";
 
 type Tab = "barbers" | "employees" | "users" | "sms" | "accounts";
 
@@ -54,6 +56,11 @@ export default function AdminPage() {
   const [accountMonth, setAccountMonth] = useState(CURRENT_MONTH);
   const [accountSearch, setAccountSearch] = useState("");
   const [deviceSending, setDeviceSending] = useState(false);
+  const [smsSims, setSmsSims] = useState<SmsSubscription[]>([]);
+  const [smsSimId, setSmsSimId] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    return window.localStorage.getItem("salon_sms_subscription") || "";
+  });
   const [paymentTarget, setPaymentTarget] = useState<AccountRow | null>(null);
   const [paymentForm, setPaymentForm] = useState({ amount: "", note: "", notify_sms: false });
   const [payments, setPayments] = useState<EmployeePayment[]>([]);
@@ -86,8 +93,23 @@ export default function AdminPage() {
     if (tab === "sms") {
       void getSmsSettings().then(setSmsSettings).catch(() => {});
       void getSmsMessages(smsFilter).then(setSmsMessages).catch(() => {});
+      void nativeListSmsSubscriptions().then((sims) => {
+        setSmsSims(sims);
+        if (sims.length > 0 && !sims.some((s) => String(s.subscriptionId) === smsSimId)) {
+          const first = String(sims[0].subscriptionId);
+          setSmsSimId(first);
+          try { window.localStorage.setItem("salon_sms_subscription", first); } catch {}
+        }
+      });
     }
   }, [tab, user?.id, smsFilter]);
+
+  const chooseSim = (value: string) => {
+    setSmsSimId(value);
+    try { window.localStorage.setItem("salon_sms_subscription", value); } catch {}
+  };
+
+  const simId = smsSimId ? Number(smsSimId) : undefined;
 
   useEffect(() => {
     if (!user || tab !== "accounts") return;
@@ -143,17 +165,20 @@ export default function AdminPage() {
       }
       let ok = 0;
       let fail = 0;
+      let lastError = "";
       for (const message of withPhone) {
-        if (await nativeSendSms(message.phone as string, message.body)) {
+        const result = await nativeSendSms(message.phone as string, message.body, simId);
+        if (result.ok) {
           await markSmsSent(message.id);
           ok += 1;
         } else {
           fail += 1;
+          lastError = result.error || "";
         }
       }
       setSmsMessages(await getSmsMessages(smsFilter));
       setNotice(
-        `أُرسلت ${ok} رسالة من شريحة الجهاز${fail ? `، وفشلت ${fail} (تحقق من إذن الرسائل أو الرصيد)` : ""}.`,
+        `قبلت الشبكة ${ok} رسالة من شريحة الجهاز${fail ? `، وفشلت ${fail}${lastError ? ` (${lastError})` : ""}` : ""}.`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذّر الإرسال من الجهاز.");
@@ -169,12 +194,13 @@ export default function AdminPage() {
       setError("إرسال SMS من الشريحة يعمل داخل تطبيق Android المثبّت (APK حديث) على جهاز به شريحة.");
       return;
     }
-    if (await nativeSendSms(message.phone, message.body)) {
+    const result = await nativeSendSms(message.phone, message.body, simId);
+    if (result.ok) {
       await markSmsSent(message.id);
       setSmsMessages(await getSmsMessages(smsFilter));
-      setNotice("أُرسلت الرسالة من شريحة الجهاز.");
+      setNotice("قبلت الشبكة الرسالة من شريحة الجهاز.");
     } else {
-      setError("تعذّر الإرسال — تأكد من منح إذن الرسائل وتوفر رصيد في الشريحة.");
+      setError(`تعذّر الإرسال: ${result.error || "تحقق من الإذن والشريحة والرصيد"}`);
     }
   };
 
@@ -493,6 +519,20 @@ export default function AdminPage() {
                   <label>اسم المرسل</label>
                   <input className="input" value={smsSettings.sender} onChange={(e) => setSmsSettings({ ...smsSettings, sender: e.target.value })} />
                 </div>
+                {smsSettings.provider === "device_sms" && (
+                  <div className="field">
+                    <label>الشريحة المرسلة</label>
+                    <select className="select" value={smsSimId} onChange={(e) => chooseSim(e.target.value)}>
+                      {smsSims.length === 0 && <option value="">الشريحة الافتراضية</option>}
+                      {smsSims.map((sim) => (
+                        <option key={sim.subscriptionId} value={String(sim.subscriptionId)}>
+                          {sim.carrierName || sim.displayName || `شريحة ${sim.simSlotIndex + 1}`} (شريحة {sim.simSlotIndex + 1})
+                        </option>
+                      ))}
+                    </select>
+                    <span className="hint">عند تعدد الشرائح اختر الشريحة التي تحمل رصيد الرسائل.</span>
+                  </div>
+                )}
                 <div className="field full">
                   <label>قالب رسالة الاعتماد</label>
                   <textarea className="textarea" value={smsSettings.approved_template} onChange={(e) => setSmsSettings({ ...smsSettings, approved_template: e.target.value })} />

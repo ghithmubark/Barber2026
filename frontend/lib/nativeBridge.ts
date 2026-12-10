@@ -10,7 +10,20 @@ interface SalonNativePlugin {
   shareText(options: { subject: string; text: string }): Promise<void>;
   notify(options: { message: string }): Promise<void>;
   canSendSms(): Promise<{ value: boolean }>;
-  sendSms(options: { to: string; message: string }): Promise<{ ok: boolean }>;
+  listSmsSubscriptions(): Promise<{
+    subscriptions: Array<{
+      subscriptionId: number; simSlotIndex: number; carrierName: string; displayName: string; number: string;
+    }>;
+  }>;
+  sendSms(options: { to: string; message: string; subscriptionId?: number }): Promise<{ ok: boolean }>;
+}
+
+export interface SmsSubscription {
+  subscriptionId: number;
+  simSlotIndex: number;
+  carrierName: string;
+  displayName: string;
+  number: string;
 }
 
 const SalonNative = registerPlugin<SalonNativePlugin>("SalonNative");
@@ -53,13 +66,25 @@ export async function nativeOpenFile(fileName: string, mime: string, base64: str
   }
 }
 
-export async function nativeSendSms(to: string, message: string): Promise<boolean> {
-  if (!nativeAvailable()) return false;
+export async function nativeSendSms(
+  to: string, message: string, subscriptionId?: number,
+): Promise<{ ok: boolean; error?: string }> {
+  if (!nativeAvailable()) return { ok: false, error: "التطبيق الأصلي غير متاح" };
   try {
-    await SalonNative.sendSms({ to, message });
-    return true;
+    await SalonNative.sendSms({ to, message, ...(subscriptionId != null ? { subscriptionId } : {}) });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "تعذّر إرسال الرسالة" };
+  }
+}
+
+export async function nativeListSmsSubscriptions(): Promise<SmsSubscription[]> {
+  if (!nativeAvailable()) return [];
+  try {
+    const result = await SalonNative.listSmsSubscriptions();
+    return result.subscriptions || [];
   } catch {
-    return false;
+    return [];
   }
 }
 
